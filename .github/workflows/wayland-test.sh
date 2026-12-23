@@ -35,8 +35,8 @@ if [ "$1" = kde ]; then
   export XDG_CURRENT_DESKTOP=KDE WAYLAND_DISPLAY=wayland-5
   mkdir -p ~/.config
   printf '[Desktops]\nNumber=3\nRows=1\n' > ~/.config/kwinrc
-  export QT_LOGGING_RULES="kwin_scripting*=true;js*=true;qml*=true" QT_FORCE_STDERR_LOGGING=1
-  kwin_wayland --virtual --width 1280 --height 800 --no-lockscreen --socket "$WAYLAND_DISPLAY" >/tmp/session.log 2>&1 &
+  # Видеокарты нет, рисует процессор: без отрисовки программы не подтверждают новый размер окна
+  KWIN_COMPOSE=Q kwin_wayland --virtual --width 1280 --height 800 --no-lockscreen --socket "$WAYLAND_DISPLAY" >/tmp/session.log 2>&1 &
 else
   export XDG_CURRENT_DESKTOP=sway WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 WAYLAND_DISPLAY=wayland-1
   sway -c /dev/null >/tmp/session.log 2>&1 &
@@ -106,43 +106,10 @@ else:
         ids = [m[0] for m in dbus.call("org.kde.KWin", "/WindowsRunner", "org.kde.krunner1", "Match", "s", (name,))[0]]
         info = dbus.call("org.kde.KWin", "/KWin", "org.kde.KWin", "getWindowInfo", "s", (ids[0].split("_", 1)[1],))[0] if ids else {}
         got = {k: v[1] for k, v in info.items()}
-        print(name, got.get("maximizeHorizontal"), f"{got.get('width')}x{got.get('height')}", end="; ")
+        print(name, got.get("maximizeHorizontal"), f"{got.get('width')}x{got.get('height')}", "свёрнуто" if got.get("minimized") else "видно", end="; ")
 PY
   }
   echo "до: развёрнуто=$(kwin max), стол=$(kwin desktop)"
-  "$PY" - <<'PY'
-import time, tempfile, os
-from jarvis.system import dbus, windows, run
-def prop(p): return dbus.call("org.kde.KWin", "/VirtualDesktopManager", "org.freedesktop.DBus.Properties", "Get", "ss", ("org.kde.KWin.VirtualDesktopManager", p))[0][1]
-def size():
-    out = []
-    for name in ("foot", "jarvis"):
-        ids = [m[0] for m in dbus.call("org.kde.KWin", "/WindowsRunner", "org.kde.krunner1", "Match", "s", (name,))[0]]
-        for i in ids[:1]:
-            got = {k: v[1] for k, v in dbus.call("org.kde.KWin", "/KWin", "org.kde.KWin", "getWindowInfo", "s", (i.split("_", 1)[1],))[0].items()}
-            out.append((name, got.get("maximizeHorizontal"), got.get("width"), got.get("minimized"), got.get("desktops")))
-    return out
-print("DIAG", run("kwin_wayland", "--version").strip(), "столов:", prop("count"), [d[2] for d in prop("desktops")])
-names = dbus.call("org.kde.kglobalaccel", "/component/kwin", "org.kde.kglobalaccel.Component", "shortcutNames")[0]
-print("DIAG имён", len(names), [n for n in windows._KWIN.values() if n not in names], [n for n in names if "Desktop 2" in n])
-def script(code):
-    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f: f.write(code)
-    n = dbus.call("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "loadScript", "ss", (f.name, f"d{time.time()}"))[0]
-    dbus.call("org.kde.KWin", f"/Scripting/Script{n}", "org.kde.kwin.Script", "run"); time.sleep(0.5)
-script('print("DIAG active: " + (workspace.activeWindow ? workspace.activeWindow.resourceClass + " max=" + workspace.activeWindow.maximizable : "нет"))')
-print("DIAG 0", prop("current")[:8], size())
-windows._kwin("Switch to Desktop 2"); time.sleep(1); print("DIAG стол сочетанием", prop("current")[:8])
-windows._kwin("Switch to Desktop 1"); time.sleep(1); print("DIAG стол сочетанием", prop("current")[:8])
-script("workspace.currentDesktop = workspace.desktops[1]"); print("DIAG стол скриптом", prop("current")[:8])
-script("workspace.currentDesktop = workspace.desktops[0]"); print("DIAG стол скриптом", prop("current")[:8])
-script('for (const w of workspace.windowList()) if (w.resourceClass == "foot") workspace.activeWindow = w; print("DIAG active: " + (workspace.activeWindow ? workspace.activeWindow.resourceClass : "нет"))')
-windows._kwin("Window Maximize"); time.sleep(1); print("DIAG развернуть сочетанием", size())
-script("workspace.slotWindowMaximize()"); time.sleep(1); print("DIAG развернуть скриптом", size())
-script("workspace.activeWindow.setMaximize(true, true)"); time.sleep(1); print("DIAG setMaximize", size())
-script("workspace.slotWindowMinimize()"); time.sleep(1); print("DIAG свернуть скриптом", size())
-print("\n".join(x for x in open("/tmp/session.log").read().splitlines() if "DIAG" in x or "rror" in x)[-1500:])
-PY
-  busctl --user --no-pager introspect org.kde.kglobalaccel /component/kwin 2>&1 | grep -i invoke || busctl --user --no-pager list 2>/dev/null | grep -i kde || true
   say "переключись на foot"
   sleep 1
   say "разверни окно"
@@ -150,6 +117,11 @@ PY
   kwin max
   wait_for 'kwin max | grep -q "foot [^0N]"' 10
   ok "окно развёрнуто: $(kwin max)"
+  say "сверни окно"
+  wait_for 'kwin max | grep -q "foot [^;]*свёрнуто"' 10
+  say "переключись на foot"
+  wait_for 'kwin max | grep -q "foot [^;]*видно"' 10
+  ok "окно свёрнуто и возвращено по названию"
   WAS=$(kwin desktop)
   export WAS
   say "второй рабочий стол"
