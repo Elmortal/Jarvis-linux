@@ -21,6 +21,8 @@ if [ "$(id -u)" = 0 ]; then
   exec sudo -H -u tester env XDG_RUNTIME_DIR=/run/user/1000 LANG=C.UTF-8 XDG_SESSION_TYPE=wayland dbus-run-session bash "$HERE" "$1"
 fi
 
+# shellcheck disable=SC2046
+trap 'kill $(jobs -p) 2>/dev/null' EXIT
 ok() { echo "✓ $*"; }
 say() { jarvis "do" "$1"; }
 wait_for() {
@@ -36,6 +38,7 @@ if [ "$1" = kde ]; then
   export XDG_CURRENT_DESKTOP=KDE WAYLAND_DISPLAY=wayland-5
   mkdir -p ~/.config
   printf '[Desktops]\nNumber=3\nRows=1\n' > ~/.config/kwinrc
+  printf '[Layout]\nUse=true\nLayoutList=us,ru\n' > ~/.config/kxkbrc
   # Видеокарты нет, рисует процессор через /dev/udmabuf: без отрисовки программы не подтверждают новый размер окна
   [ -w /dev/udmabuf ] || { echo "✗ нет /dev/udmabuf, KWin не сможет рисовать"; ls -l /dev/udmabuf /dev/dri || true; exit 1; }
   kwin_wayland --virtual --width 1280 --height 800 --no-lockscreen --socket "$WAYLAND_DISPLAY" >/tmp/session.log 2>&1 &
@@ -137,15 +140,15 @@ PY
   wait_for '[ "$(kwin desktop)" = "$WAS" ]' 10
 
   # Макросы, клавиши, буфер обмена и выбор устройства звука
+  # Klipper живёт внутри панели Plasma, здесь его загружает отдельная программа без окна
+  printf 'import QtQml\nimport org.kde.plasma.private.clipboard\nQtObject { property var it: KlipperInterface {} }\n' > /tmp/klipper.qml
+  $(command -v qml6 || echo /usr/lib/qt6/bin/qml) -a widget /tmp/klipper.qml > /tmp/klipper.log 2>&1 &
   foot sh -c 'read -r x; echo "$x" > /tmp/typed; read -r x; echo "$x" > /tmp/played; sleep 1' &
   sleep 3
   say "напечатай Привет, мир!"
   say "нажми энтер"
   wait_for 'grep -qi "привет, мир" /tmp/typed 2>/dev/null' 10
   ok "напечатано: $(cat /tmp/typed)"
-  # Klipper живёт внутри панели Plasma, здесь его загружает маленькое окно
-  printf 'import QtQuick\nimport org.kde.plasma.private.clipboard\nItem { KlipperInterface {} }\n' > /tmp/klipper.qml
-  $(command -v qml6 || echo /usr/lib/qt6/bin/qml) -a widget /tmp/klipper.qml > /tmp/klipper.log 2>&1 &
   "$PY" "$(dirname "$HERE")/features-test.py" kde
   sleep 2
 else

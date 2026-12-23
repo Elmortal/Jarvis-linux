@@ -511,7 +511,7 @@ async function hotkeys(main) {
   const game = Object.fromEntries(d.games.map((g) => [g.cls, g.title]));
   main.append(pageOf("Клавиши", "Работают в любом окне. У игры может быть свой набор: он включается, когда её окно активно.",
     btn("Набор для игры", () => { items.push({ id: "", title: "", match: [], enabled: true, keys: [{ key: "", do: m.items.length ? "macro.play" : "key", arg: "" }] }); current = items.length - 1; dirty = true; paint(); }, { name: "plus", cls: "main" }),
-    d.note && h("p", { class: "note" }, d.note, " ", h("code", {}, "jarvis press super+f9")), h("div", { class: "split" }, pick, editor)));
+    d.note && h("p", { class: "note" }, d.note, " ", h("code", {}, "jarvis press super+alt+z")), h("div", { class: "split" }, pick, editor)));
 
   const paint = () => {
     pick.replaceChildren(...items.map((p, i) => h("button", { type: "button", "aria-current": current === i ? "true" : null, onclick: () => { current = i; paint(); } },

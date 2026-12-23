@@ -3,6 +3,8 @@
 set -eu
 export DISPLAY=:9 XDG_CURRENT_DESKTOP=openbox LANG=C.UTF-8 LC_ALL=C.UTF-8 PATH="$HOME/.local/bin:$PATH"
 unset WAYLAND_DISPLAY XDG_SESSION_TYPE
+# shellcheck disable=SC2046
+trap 'kill $(jobs -p) 2>/dev/null' EXIT  # иначе после сбоя шаг ждал бы оставшиеся программы
 Xvfb :9 -screen 0 1280x800x24 >/dev/null 2>&1 &
 sleep 2
 openbox >/dev/null 2>&1 &
@@ -37,9 +39,9 @@ wait_for 'test -s /tmp/typed'
 ok "напечатано: $(cat /tmp/typed)"
 grep -qi "привет, мир" /tmp/typed
 
-xterm -T Макрос -e sh -c 'read -r x; echo "$x" > /tmp/played; sleep 1' &
-wait_for 'wmctrl -l | grep -q Макрос'
-wmctrl -a Макрос
+xterm -T Macro -e sh -c 'read -r x; echo "$x" > /tmp/played; sleep 1' &
+wait_for 'wmctrl -l | grep -q Macro'
+wmctrl -a Macro
 sleep 1
 "$HOME/.local/share/jarvis-linux/venv/bin/python" .github/workflows/features-test.py x11
 sleep 2

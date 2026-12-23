@@ -13,7 +13,7 @@ from pathlib import Path
 
 from jarvis import config
 from jarvis.cli import call
-from jarvis.system import clipboard, keys, record, run
+from jarvis.system import clipboard, dbus, keys, record, run
 
 KDE = sys.argv[1] == "kde"
 TERM = "foot" if KDE else "xterm"
@@ -48,14 +48,17 @@ print("ввод:", keys.method())
 call("/api/import", {
     "app": config.APP, "settings": {}, "macros": [{"id": "abc", "title": "Проверка", "steps": tap("a", "b", "c", "enter")}],
     "hotkeys": [
-        {"title": "Везде", "keys": [{"key": "super+f8", "do": "clipboard.copy", "arg": "из клавиши"}, {"key": "super+f9", "do": "macro.record"}, {"key": "super+w", "do": "listen"}]},
+        {"title": "Везде", "keys": [{"key": "super+alt+x", "do": "clipboard.copy", "arg": "из клавиши"}, {"key": "super+alt+z", "do": "macro.record"},
+                                    {"key": "super+z", "do": "listen"}, *([{"key": "super+w", "do": "listen"}] if KDE else [])]},
         {"title": "Терминал", "match": [TERM], "keys": [{"key": "f6", "do": "macro.play", "arg": "abc"}]},
         {"title": "Игра", "match": ["steam_app_730"], "keys": [{"key": "f6", "do": "volume.up"}]},
     ],
 }, timeout=20)
 state = wait(lambda: (s := call("/api/hotkeys"))["ready"] and len(s["active"]) == 2 and s, f"окно {TERM} не замечено")
-print("окна:", [w["cls"] for w in state["windows"]], "занято другими:", state["problems"])
 time.sleep(1)
+state = call("/api/hotkeys")
+print("окна:", [w["cls"] for w in state["windows"]], "занято другими:", state["problems"])
+assert set(state["problems"]) == ({"super+w"} if KDE else set())  # Meta+W в Plasma открывает обзор окон
 keys.press("f6")
 wait(lambda: Path("/tmp/played").exists() and Path("/tmp/played").read_text().strip() == "abc", "макрос по F6 не напечатал abc")
 ok("клавиша из набора окна запустила макрос, он напечатал abc")
@@ -65,7 +68,10 @@ ok("клавиша из набора окна запустила макрос, �
 wait(lambda: not call("/api/clips")["note"], "история буфера не ведётся", 20)
 clipboard.write("первый текст")
 wait(lambda: [c["text"] for c in call("/api/clips")["items"]][:1] == ["первый текст"], "скопированное не попало в историю")
-keys.press("super+f8")
+if KDE:  # у клавиши X в русской раскладке другой знак, а сочетание должно работать
+    dbus.call("org.kde.keyboard", "/Layouts", "org.kde.KeyboardLayouts", "setLayout", "u", (1,))
+    print("раскладка:", dbus.call("org.kde.keyboard", "/Layouts", "org.kde.KeyboardLayouts", "getLayout"))
+keys.press("super+alt+x")
 wait(lambda: [c["text"] for c in call("/api/clips")["items"]][:2] == ["из клавиши", "первый текст"], "общая клавиша не сработала")
 ok("общая клавиша сработала, оба текста в истории буфера")
 call(f"/api/clips/{call('/api/clips')['items'][1]['id']}/copy", {})

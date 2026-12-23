@@ -66,7 +66,7 @@ def features(a: Assistant) -> None:
         {"id": "farm", "title": "Рубить дерево", "repeat": 0, "gap": 0.5, "steps": [[0, "down", 17], [900, "up", 17], [100, "down", 0x110], [2600, "up", 0x110]], "screen": None},
     ])
     a.hotkeys.save([
-        {"id": "all", "title": "Везде", "keys": [{"key": "super+z", "do": "listen"}, {"key": "super+f9", "do": "macro.record"}, {"key": "super+f10", "do": "sound.output"}]},
+        {"id": "all", "title": "Везде", "keys": [{"key": "super+z", "do": "listen"}, {"key": "super+alt+z", "do": "macro.record"}, {"key": "super+alt+x", "do": "sound.output"}]},
         {"id": "cs", "title": "Counter-Strike 2", "match": ["steam_app_730"], "keys": [{"key": "f6", "do": "macro.play", "arg": "buy"}, {"key": "f7", "do": "command", "arg": "громкость 30"}]},
         {"id": "terraria", "title": "Terraria", "match": ["steam_app_105600"], "keys": [{"key": "f6", "do": "macro.play", "arg": "farm"}]},
     ])

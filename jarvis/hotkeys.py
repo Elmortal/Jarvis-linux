@@ -19,9 +19,10 @@ if TYPE_CHECKING:
 log = logging.getLogger("jarvis")
 OWN = "jarvis-linux"  # класс нашего окна
 
+# Plasma 6 сама занимает Meta с F1…F12, поэтому здесь буквы
 DEFAULT = [{
     "id": "all", "title": "Везде", "match": [], "enabled": True,
-    "keys": [{"key": "super+z", "do": "listen", "arg": ""}, {"key": "super+f9", "do": "macro.record", "arg": ""}],
+    "keys": [{"key": "super+z", "do": "listen", "arg": ""}, {"key": "super+alt+z", "do": "macro.record", "arg": ""}],
 }]
 
 
