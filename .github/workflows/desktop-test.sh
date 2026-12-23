@@ -45,7 +45,9 @@ wmctrl -a Macro
 sleep 1
 "$HOME/.local/share/jarvis-linux/venv/bin/python" .github/workflows/features-test.py x11
 sleep 2
-wmctrl -xa xterm
+xterm -T Last -e sleep 300 &  # в прежнем окне проверка записи нажала Ctrl+C
+wait_for 'wmctrl -l | grep -q Last'
+wmctrl -a Last
 sleep 1
 
 say "разверни окно"

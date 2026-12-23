@@ -41,7 +41,9 @@ if [ "$1" = kde ]; then
   printf '[Layout]\nUse=true\nLayoutList=us,ru\n' > ~/.config/kxkbrc
   # Видеокарты нет, рисует процессор через /dev/udmabuf: без отрисовки программы не подтверждают новый размер окна
   [ -w /dev/udmabuf ] || { echo "✗ нет /dev/udmabuf, KWin не сможет рисовать"; ls -l /dev/udmabuf /dev/dri || true; exit 1; }
-  kwin_wayland --virtual --width 1280 --height 800 --no-lockscreen --socket "$WAYLAND_DISPLAY" >/tmp/session.log 2>&1 &
+  # Журнал нажатий нужен, чтобы по сбою было видно, какую клавишу получил KWin
+  QT_FORCE_STDERR_LOGGING=1 QT_LOGGING_RULES="kf.globalaccel.kglobalacceld.debug=true" \
+    kwin_wayland --virtual --width 1280 --height 800 --no-lockscreen --socket "$WAYLAND_DISPLAY" >/tmp/session.log 2>&1 &
 else
   export XDG_CURRENT_DESKTOP=sway WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 WAYLAND_DISPLAY=wayland-1
   sway -c /dev/null >/tmp/session.log 2>&1 &

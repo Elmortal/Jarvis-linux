@@ -32,9 +32,11 @@ def wait(check, what, seconds=12):
             return got
         time.sleep(0.3)
     print(f"✗ {what}\n  клавиши: {({k: v for k, v in call('/api/hotkeys').items() if k in ('note', 'problems', 'windows', 'active')})}", flush=True)
-    for name in ("/tmp/jarvis.log", "/tmp/klipper.log"):
+    print("  буфер:", [c["text"] for c in call("/api/clips")["items"]][:4])
+    for name, sign in (("/tmp/jarvis.log", ""), ("/tmp/klipper.log", ""), ("/tmp/session.log", "globalaccel")):
         if os.path.exists(name):
-            print("---", name, *Path(name).read_text(errors="replace").splitlines()[-12:], sep="\n", flush=True)
+            lines = [line[:160] for line in Path(name).read_text(errors="replace").splitlines() if sign in line]
+            print("---", name, *lines[-24 if sign else -4:], sep="\n", flush=True)
     sys.exit(1)
 
 
@@ -68,12 +70,18 @@ ok("клавиша из набора окна запустила макрос, �
 wait(lambda: not call("/api/clips")["note"], "история буфера не ведётся", 20)
 clipboard.write("первый текст")
 wait(lambda: [c["text"] for c in call("/api/clips")["items"]][:1] == ["первый текст"], "скопированное не попало в историю")
-if KDE:  # у клавиши X в русской раскладке другой знак, а сочетание должно работать
-    dbus.call("org.kde.keyboard", "/Layouts", "org.kde.KeyboardLayouts", "setLayout", "u", (1,))
-    print("раскладка:", dbus.call("org.kde.keyboard", "/Layouts", "org.kde.KeyboardLayouts", "getLayout"))
 keys.press("super+alt+x")
 wait(lambda: [c["text"] for c in call("/api/clips")["items"]][:2] == ["из клавиши", "первый текст"], "общая клавиша не сработала")
 ok("общая клавиша сработала, оба текста в истории буфера")
+if KDE:  # у клавиши X в русской раскладке другой знак, а сочетание должно работать
+    clipboard.write("первый текст")
+    wait(lambda: call("/api/clips")["items"][0]["text"] == "первый текст", "повторно скопированное не поднялось в истории")
+    layouts = ("org.kde.keyboard", "/Layouts", "org.kde.KeyboardLayouts")
+    print("раскладки:", [names[0] for names in dbus.call(*layouts, "getLayoutsList")[0]], "русская:", dbus.call(*layouts, "setLayout", "u", (1,)))
+    keys.press("super+alt+x")
+    wait(lambda: call("/api/clips")["items"][0]["text"] == "из клавиши", "в русской раскладке клавиша не сработала")
+    ok("та же клавиша сработала в русской раскладке")
+    dbus.call(*layouts, "setLayout", "u", (0,))
 call(f"/api/clips/{call('/api/clips')['items'][1]['id']}/copy", {})
 wait(lambda: clipboard.read() == "первый текст", "текст из истории не вернулся в буфер")
 ok("текст из истории вернулся в буфер")
