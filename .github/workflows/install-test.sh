@@ -14,7 +14,7 @@ echo 'tester ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/tester
 cat > /tmp/run.sh <<'RUN'
 set -eu
 export WAYLAND_DISPLAY=wayland-0
-sh /src/install.sh --yes --no-window
+sh /src/install.sh --yes
 J=$HOME/.local/bin/jarvis
 "$J" --version
 "$J" doctor
@@ -35,6 +35,18 @@ else
 fi
 PY=$HOME/.local/share/jarvis-linux/venv/bin/python
 "$PY" --version
+"$PY" - <<'PY'
+import os
+from pathlib import Path
+from jarvis import window
+if not Path("/lib/ld-musl-x86_64.so.1").exists():
+    assert window.qt_installed()
+    lost = window.missing_libraries()
+    assert not lost, lost
+    # В контейнере нет экрана и песочницы Chromium, проверяем сам Qt
+    os.environ.update(QT_QPA_PLATFORM="offscreen", QTWEBENGINE_DISABLE_SANDBOX="1")
+    print("окно:", window.qt_problem() or "Qt открывает страницу")
+PY
 if "$PY" -m pip install -q pytest; then
   (cd /tmp && "$PY" -m pytest -q -p no:cacheprovider /src/tests)
 fi

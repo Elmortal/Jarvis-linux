@@ -123,7 +123,9 @@ pkg() {
   done
   case " $WANT " in *" $name "*) ;; *) WANT="$WANT $name" ;; esac
 }
-lib() { { ldconfig -p 2>/dev/null || /sbin/ldconfig -p 2>/dev/null; } | grep -q "$1"; }
+# Есть ли библиотека. Рядом со Steam часто стоят 32-битные копии, они не подходят
+LIBS=$({ ldconfig -p 2>/dev/null || /sbin/ldconfig -p 2>/dev/null; } | grep -Ei 'x86-64|aarch64' || true)
+lib() { case $LIBS in *"$1 ("*) ;; *) return 1 ;; esac; }
 
 # Подходит ли этот Python: версия с готовыми библиотеками и рабочий модуль venv
 python_ok() {
@@ -153,9 +155,44 @@ elif [ -n "${DISPLAY:-}" ]; then
   have xclip || have xsel || pkg xclip "emerge=x11-misc/xclip"
 fi
 if [ -n "$WINDOW" ]; then
-  # Без этих библиотек Qt не открывает окно
-  lib libxcb-cursor.so.0 || pkg xcb-util-cursor "apt-get=libxcb-cursor0" "zypper=libxcb-cursor0" "emerge=x11-libs/xcb-util-cursor"
-  lib libnss3.so || pkg nss "apt-get=libnss3" "zypper=mozilla-nss" "emerge=dev-libs/nss"
+  # Без любой из этих библиотек Qt не открывает окно. На рабочих столах с GTK части из них обычно нет
+  while read -r so apt dnf arch suse void gentoo; do
+    lib "$so" || pkg "$arch" "apt-get=$apt" "dnf=$dnf" "rpm-ostree=$dnf" "zypper=$suse" "transactional-update=$suse" \
+      "xbps-install=$void" "emerge=$gentoo"
+  done <<'TABLE'
+libxcb-cursor.so.0 libxcb-cursor0 xcb-util-cursor xcb-util-cursor libxcb-cursor0 xcb-util-cursor x11-libs/xcb-util-cursor
+libxcb-icccm.so.4 libxcb-icccm4 xcb-util-wm xcb-util-wm libxcb-icccm4 xcb-util-wm x11-libs/xcb-util-wm
+libxcb-util.so.1 libxcb-util1 xcb-util xcb-util libxcb-util1 xcb-util x11-libs/xcb-util
+libxcb-image.so.0 libxcb-image0 xcb-util-image xcb-util-image libxcb-image0 xcb-util-image x11-libs/xcb-util-image
+libxcb-keysyms.so.1 libxcb-keysyms1 xcb-util-keysyms xcb-util-keysyms libxcb-keysyms1 xcb-util-keysyms x11-libs/xcb-util-keysyms
+libxcb-render-util.so.0 libxcb-render-util0 xcb-util-renderutil xcb-util-renderutil libxcb-render-util0 xcb-util-renderutil x11-libs/xcb-util-renderutil
+libxcb-randr.so.0 libxcb-randr0 libxcb libxcb libxcb-randr0 libxcb x11-libs/libxcb
+libxcb-render.so.0 libxcb-render0 libxcb libxcb libxcb-render0 libxcb x11-libs/libxcb
+libxcb-shape.so.0 libxcb-shape0 libxcb libxcb libxcb-shape0 libxcb x11-libs/libxcb
+libxcb-shm.so.0 libxcb-shm0 libxcb libxcb libxcb-shm0 libxcb x11-libs/libxcb
+libxcb-sync.so.1 libxcb-sync1 libxcb libxcb libxcb-sync1 libxcb x11-libs/libxcb
+libxcb-xfixes.so.0 libxcb-xfixes0 libxcb libxcb libxcb-xfixes0 libxcb x11-libs/libxcb
+libxcb-xkb.so.1 libxcb-xkb1 libxcb libxcb libxcb-xkb1 libxcb x11-libs/libxcb
+libxcb-dri3.so.0 libxcb-dri3-0 libxcb libxcb libxcb-dri3-0 libxcb x11-libs/libxcb
+libX11-xcb.so.1 libx11-xcb1 libX11-xcb libx11 libX11-xcb1 libX11 x11-libs/libX11
+libxkbcommon.so.0 libxkbcommon0 libxkbcommon libxkbcommon libxkbcommon0 libxkbcommon x11-libs/libxkbcommon
+libxkbcommon-x11.so.0 libxkbcommon-x11-0 libxkbcommon-x11 libxkbcommon-x11 libxkbcommon-x11-0 libxkbcommon-x11 x11-libs/libxkbcommon
+libxkbfile.so.1 libxkbfile1 libxkbfile libxkbfile libxkbfile1 libxkbfile x11-libs/libxkbfile
+libXcomposite.so.1 libxcomposite1 libXcomposite libxcomposite libXcomposite1 libXcomposite x11-libs/libXcomposite
+libXdamage.so.1 libxdamage1 libXdamage libxdamage libXdamage1 libXdamage x11-libs/libXdamage
+libXrandr.so.2 libxrandr2 libXrandr libxrandr libXrandr2 libXrandr x11-libs/libXrandr
+libXtst.so.6 libxtst6 libXtst libxtst libXtst6 libXtst x11-libs/libXtst
+libEGL.so.1 libegl1 libglvnd-egl libglvnd libglvnd libglvnd media-libs/libglvnd
+libGL.so.1 libgl1 libglvnd-glx libglvnd libglvnd libglvnd media-libs/libglvnd
+libgbm.so.1 libgbm1 mesa-libgbm mesa libgbm1 libgbm media-libs/mesa
+libnss3.so libnss3 nss nss mozilla-nss nss dev-libs/nss
+libasound.so.2 libasound2 alsa-lib alsa-lib libasound2 alsa-lib media-libs/alsa-lib
+libdbus-1.so.3 libdbus-1-3 dbus-libs dbus libdbus-1-3 dbus-libs sys-apps/dbus
+libfontconfig.so.1 libfontconfig1 fontconfig fontconfig libfontconfig1 fontconfig media-libs/fontconfig
+libgthread-2.0.so.0 libglib2.0-0 glib2 glib2 libgthread-2_0-0 glib dev-libs/glib
+libwayland-cursor.so.0 libwayland-cursor0 libwayland-cursor wayland libwayland-cursor0 wayland dev-libs/wayland
+libwayland-egl.so.1 libwayland-egl1 libwayland-egl wayland libwayland-egl1 wayland dev-libs/wayland
+TABLE
 fi
 
 if [ -n "$WANT" ]; then
@@ -183,9 +220,19 @@ if [ -n "$WANT" ]; then
     note "Команда: $ROOT $CMD"
     if ask "Выполнить?"; then
       # Списки пакетов в Debian и Ubuntu часто пустые или старые
-      if [ "$PM" = apt-get ]; then $ROOT apt-get update || true; fi
+      if [ "$PM" = apt-get ]; then
+        $ROOT apt-get update || true
+        # С Ubuntu 24.04 и Debian 13 пакет называется иначе
+        if apt-cache show libasound2t64 >/dev/null 2>&1; then
+          WANT=$(echo "$WANT" | sed 's/ libasound2\( \|$\)/ libasound2t64\1/')
+          CMD="apt-get install -y$WANT"
+        fi
+      fi
       # shellcheck disable=SC2086
-      $ROOT $CMD || note "Не получилось, продолжаю без них. Что осталось сделать, покажет jarvis doctor."
+      if ! $ROOT $CMD; then
+        # Одно незнакомое имя отменяет всю команду, поэтому пробуем по одному
+        for p in $WANT; do $ROOT ${CMD%"$WANT"} "$p" || note "Не поставился пакет $p. Что осталось сделать, покажет jarvis doctor."; done
+      fi
     else
       note "Пропускаю. Что осталось сделать, покажет jarvis doctor."
     fi
@@ -250,7 +297,12 @@ say "Ставлю Jarvis${VOICE:+ с голосом}"
 pip_install "$SRC${VOICE:+[voice]}" || die "Не удалось поставить библиотеки. Сообщение об ошибке выше."
 if [ -n "$WINDOW" ]; then
   say "Ставлю окно и значок в трее (около 250 МБ)"
-  pip_install 'PySide6>=6.5' || note "Не получилось: интерфейс будет открываться в браузере."
+  if pip_install 'PySide6>=6.5'; then
+    LOST=$("$VENV/bin/python" -c 'from jarvis import window; print(*window.missing_libraries())' || true)
+    [ -z "$LOST" ] || note "Своему окну не хватает библиотек: $LOST. Пока их нет, интерфейс открывается в браузере."
+  else
+    note "Не получилось: интерфейс будет открываться в браузере."
+  fi
 fi
 
 # --- меню программ

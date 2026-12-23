@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import sys
 
-from . import models
+from . import models, window
 from .config import Settings
 from .system import desktop, distro, has, install_hint, wayland, x11
 
@@ -54,6 +54,10 @@ def report(settings: Settings) -> list[dict]:
     ))
     ok, detail = windows.support()
     out.append(_check("Управление окнами", ok, detail, "jarvis setup-keys"))
+    if wayland() or x11():
+        problem = window.qt_problem()
+        out.append(_check("Своё окно", not problem, problem or "открывается", "Запустите install.sh ещё раз, без ключа --no-window; пока интерфейс открывается в браузере",
+                          need=window.qt_installed()))
     clip = ("wl-copy",) if wayland() else ("xclip", "xsel")
     tool = next((t for t in clip if has(t)), "")
     out.append(_check("Буфер обмена", bool(tool), tool or "нет программы", install_hint(clip[0]), need=False))

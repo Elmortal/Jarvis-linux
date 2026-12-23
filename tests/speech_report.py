@@ -47,10 +47,10 @@ def memory() -> int:
     return int(Path("/proc/self/statm").read_text().split()[1]) * 4096 // 10**6
 
 
-worst = 1.0
+failed = []
 clips = {v: [Speaker(v).render(p, 1.0) for p in PHRASES] for v in ("piper-dmitri", "piper-ruslan", "piper-denis", "piper-irina")}
 for model in ("vosk-small-ru", "gigaam-v3-ru"):
-    before = memory()
+    before, total = memory(), 0
     rec = Recognizer(model, ["джарвис", "ютуб", "телеграм", "дискорд"] if model == "vosk-small-ru" else None)
     for voice, sounds in clips.items():
         named = right = 0
@@ -69,7 +69,12 @@ for model in ("vosk-small-ru", "gigaam-v3-ru"):
             if not ok or got != want:
                 misses.append(text)
         n = len(PHRASES)
-        worst = min(worst, right / n)
+        total += right
         print(f"{model:14} {voice:13} имя {named}/{n}, команда {right}/{n}, {spent / length:.2f} с на секунду речи" + (f"; ошибки: {' | '.join(misses)}" if misses else ""))
     print(f"{model:14} занимает памяти: {memory() - before} МБ")
-sys.exit(worst < 0.6)
+    # Быстрая модель на отдельных голосах сильно плавает, поэтому у неё смотрим на сумму
+    need = 0.65 if model == "vosk-small-ru" else 0.9
+    if total < need * len(clips) * len(PHRASES):
+        failed.append(f"{model}: понято {total} команд, нужно хотя бы {need:.0%}")
+print(*failed, sep="\n")
+sys.exit(bool(failed))

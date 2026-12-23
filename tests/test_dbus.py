@@ -1,6 +1,7 @@
 """Настоящая шина D-Bus и поддельные службы: проигрыватель, уведомления, logind."""
 
 import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -25,9 +26,10 @@ def bus(tmp_path, monkeypatch):
     path = tmp_path / "bus"
     (tmp_path / "bus.conf").write_text(CONF % path)
     daemon = subprocess.Popen(["dbus-daemon", f"--config-file={tmp_path}/bus.conf", "--nofork"])
-    for _ in range(50):
-        if path.exists():
-            break
+    for _ in range(100):  # файл появляется раньше, чем демон начинает отвечать
+        with socket.socket(socket.AF_UNIX) as probe:
+            if probe.connect_ex(str(path)) == 0:
+                break
         time.sleep(0.05)
     monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", f"unix:path={path}")
     monkeypatch.setenv("DBUS_SYSTEM_BUS_ADDRESS", f"unix:path={path}")

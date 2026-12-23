@@ -153,7 +153,11 @@ def start(args: argparse.Namespace) -> int:
         signal.signal(sig, lambda *_: rt.quit())
     rt.start()
     try:
-        if not getattr(args, "browser", False) and (system.wayland() or system.x11()) and window.qt_available():
+        own = not getattr(args, "browser", False) and window.qt_installed() and (system.wayland() or system.x11())
+        problem = window.qt_problem() if own else ""
+        if problem:
+            print(f"Своё окно не открылось: {problem}. Открываю в браузере.", flush=True)
+        if own and not problem:
             rt.server.has_window = True
             window.run_qt(rt, hidden)
         else:

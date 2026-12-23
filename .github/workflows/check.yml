@@ -80,7 +80,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - run: sudo apt-get update -q && sudo apt-get install -yq xvfb openbox xterm wmctrl x11-utils xclip scrot libegl1 libasound2t64
+      - run: sudo apt-get update -q && sudo apt-get install -yq xvfb openbox xterm wmctrl x11-utils xclip scrot  # библиотеки Qt ставит сам установщик
       - run: |
           set -o pipefail
           bash .github/workflows/desktop-test.sh 2>&1 | tee log

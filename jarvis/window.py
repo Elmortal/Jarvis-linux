@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import importlib.util
 import logging
+import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -32,21 +35,60 @@ def open_browser(url: str) -> None:
         print(f"Откройте в браузере: {url}")
 
 
-def qt_available() -> bool:
-    try:
-        import PySide6.QtWebEngineWidgets  # noqa: F401
-        import PySide6.QtWidgets  # noqa: F401
-    except ImportError as exc:
-        log.debug("Qt недоступен: %s", exc)
-        return False
-    # Без видеодрайвера Qt завершает весь процесс, поэтому сначала пробуем в отдельном
-    import sys
+def _qt_folder() -> Path | None:
+    spec = importlib.util.find_spec("PySide6")
+    return Path(next(iter(spec.submodule_search_locations))) / "Qt" if spec and spec.submodule_search_locations else None
 
-    probe = "from PySide6.QtWidgets import QApplication; QApplication([])"
+
+def qt_installed() -> bool:
+    return _qt_folder() is not None
+
+
+def missing_libraries() -> list[str]:
+    """Каких системных библиотек не хватает своему окну."""
+    folder = _qt_folder()
+    if not folder:
+        return []
+    files = [folder / "lib/libQt6WebEngineCore.so.6", *folder.glob("plugins/platforms/libqxcb.so"), *folder.glob("plugins/platforms/libqwayland*.so")]
     try:
-        return subprocess.run([sys.executable, "-c", probe], capture_output=True, timeout=15, env=child_env()).returncode == 0
+        out = subprocess.run(["ldd", *map(str, files)], capture_output=True, text=True, timeout=20, env=child_env()).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return sorted(set(re.findall(r"^\s*(\S+) => not found", out, re.M)))
+
+
+# Без видеодрайвера или нужной библиотеки Qt завершает весь процесс, поэтому сначала пробуем в отдельном
+_PROBE = """
+from PySide6.QtCore import QTimer
+from PySide6.QtWebEngineWidgets import QWebEngineView
+from PySide6.QtWidgets import QApplication
+app = QApplication(["jarvis-linux"])
+view = QWebEngineView()
+view.loadFinished.connect(lambda ok: app.exit(0 if ok else 3))
+view.setHtml("<p>ok</p>")
+QTimer.singleShot(15000, lambda: app.exit(4))
+code = app.exec()
+import os
+os._exit(code)
+"""
+
+
+def qt_problem() -> str:
+    """Почему своё окно не откроется; пустая строка — откроется."""
+    if not qt_installed():
+        return "не установлена библиотека окон PySide6"
+    try:
+        done = subprocess.run([sys.executable, "-c", _PROBE], capture_output=True, text=True, errors="replace", timeout=25, env=child_env())
     except subprocess.TimeoutExpired:
-        return False
+        return "Qt не отвечает"
+    if done.returncode == 0:
+        return ""
+    log.debug("проба окна: код %s\n%s", done.returncode, done.stderr)
+    lost = missing_libraries()
+    if lost:
+        return "не хватает библиотек: " + ", ".join(lost)
+    lines = [line.strip() for line in done.stderr.splitlines() if line.strip()]
+    return next((x for x in lines if re.search("fatal|sandbox|could not|error", x, re.I)), lines[-1] if lines else f"Qt завершился с кодом {done.returncode}")
 
 
 def run_qt(rt: "Runtime", hidden: bool) -> None:
