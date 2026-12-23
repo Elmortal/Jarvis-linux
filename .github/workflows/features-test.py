@@ -33,11 +33,17 @@ def wait(check, what, seconds=12):
         time.sleep(0.3)
     print(f"✗ {what}\n  клавиши: {({k: v for k, v in call('/api/hotkeys').items() if k in ('note', 'problems', 'windows', 'active')})}", flush=True)
     print("  буфер:", [c["text"] for c in call("/api/clips")["items"]][:4])
-    for name, sign in (("/tmp/jarvis.log", ""), ("/tmp/klipper.log", ""), ("/tmp/session.log", "globalaccel")):
+    for name, sign in (("/tmp/jarvis.log", ""), ("/tmp/klipper.log", ""), ("/tmp/session.log", "Processed key")):
         if os.path.exists(name):
             lines = [line[:160] for line in Path(name).read_text(errors="replace").splitlines() if sign in line]
-            print("---", name, *lines[-24 if sign else -4:], sep="\n", flush=True)
-    sys.exit(1)
+            print("---", name, *lines[-8 if sign else -4:], sep="\n", flush=True)
+    try:
+        subprocess.run(["jarvis", "press", "super+alt+x"], check=False)
+        time.sleep(2)
+        print("  после jarvis press:", [c["text"] for c in call("/api/clips")["items"]][:4])
+        print("  источник:", subprocess.run("pgrep -af 'wl-paste|wl-copy|klipper'; wl-paste -n; echo; busctl --user list 2>/dev/null | grep -i klipper", shell=True, capture_output=True, text=True).stdout)
+    finally:
+        sys.exit(1)
 
 
 def tap(*names):
