@@ -74,3 +74,17 @@ jobs:
         run: |
           text=$(sed 's/%/%25/g' log | awk '{printf "%s%%0A", $0}')
           echo "::notice title=Распознавание::$text"
+
+  desktop:
+    # Полная установка с окном и настоящий сеанс X11
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update -q && sudo apt-get install -yq xvfb openbox xterm wmctrl x11-utils xclip scrot libegl1 libasound2t64
+      - run: |
+          set -o pipefail
+          bash .github/workflows/desktop-test.sh 2>&1 | tee log
+      - if: always()
+        run: |
+          text=$(tr '\r' '\n' < log | grep -v '━' | tail -n 40 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          echo "::${{ job.status == 'success' && 'notice' || 'error' }} title=Рабочий стол::$text"
