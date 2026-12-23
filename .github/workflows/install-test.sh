@@ -5,7 +5,7 @@ if command -v apt-get >/dev/null; then apt-get update -q && apt-get install -yq 
 elif command -v dnf >/dev/null; then dnf install -yq sudo shadow-utils curl --allowerasing
 elif command -v pacman >/dev/null; then pacman -Syu --noconfirm sudo curl
 elif command -v zypper >/dev/null; then zypper -n install sudo shadow curl tar gzip || [ $? = 106 ]  # 106 — одно из зеркал не ответило
-elif command -v xbps-install >/dev/null; then xbps-install -Syu xbps && xbps-install -Sy sudo shadow curl
+elif command -v xbps-install >/dev/null; then xbps-install -Syu xbps && xbps-install -Sy sudo shadow curl mesa-dri  # видеодрайвер есть на любом рабочем столе
 elif command -v apk >/dev/null; then apk add sudo shadow curl
 fi
 useradd -m tester
@@ -41,6 +41,8 @@ from pathlib import Path
 from jarvis import window
 if not Path("/lib/ld-musl-x86_64.so.1").exists():
     assert window.qt_installed()
+    parts = list(window._qt_folder().glob("plugins/platforms/libq*.so"))
+    assert {"libqxcb.so", "libqwayland.so"} <= {p.name for p in parts} or any("wayland" in p.name for p in parts), parts
     lost = window.missing_libraries()
     assert not lost, lost
     # В контейнере нет экрана и песочницы Chromium, проверяем сам Qt

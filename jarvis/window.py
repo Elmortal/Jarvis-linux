@@ -49,13 +49,18 @@ def missing_libraries() -> list[str]:
     folder = _qt_folder()
     if not folder:
         return []
-    files = [folder / "lib/libQt6WebEngineCore.so.6", *folder.glob("plugins/platforms/libqxcb.so"), *folder.glob("plugins/platforms/libqwayland*.so")]
+    return not_found([folder / "lib/libQt6WebEngineCore.so.6", *folder.glob("plugins/platforms/libqxcb.so"), *folder.glob("plugins/platforms/libqwayland*.so")])
+
+
+def not_found(files: list[Path]) -> list[str]:
     # Спрашиваем сам загрузчик: программы ldd в части дистрибутивов нет
     loader = next((x for x in ("/lib64/ld-linux-x86-64.so.2", "/lib/ld-linux-aarch64.so.1") if Path(x).exists()), "")
     out = ""
     for file in files:
         try:
-            out += subprocess.run([loader, "--list", str(file)], capture_output=True, text=True, timeout=20, env=child_env()).stdout
+            # С этой переменной загрузчик ничего не запускает, а перечисляет зависимости, как ldd
+            env = {**child_env(), "LD_TRACE_LOADED_OBJECTS": "1"}
+            out += subprocess.run([loader, str(file)], capture_output=True, text=True, timeout=20, env=env).stdout
         except (OSError, subprocess.TimeoutExpired):
             return []
     return sorted(set(re.findall(r"^\s*(\S+) => not found", out, re.M)))
