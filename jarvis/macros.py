@@ -149,10 +149,13 @@ class Macros:
         self.a.say(why, error=True)
 
     def _tell(self, title: str, text: str) -> None:
-        try:
-            power.notify(title, text)
-        except Fail as exc:
-            log.warning("уведомление не показано: %s", exc)
+        def show() -> None:
+            try:
+                power.notify(title, text)
+            except Fail as exc:
+                log.warning("уведомление не показано: %s", exc)
+
+        threading.Thread(target=show, daemon=True).start()  # без службы уведомлений ответа можно ждать несколько секунд
         if self.a.voice:
             self.a.voice.chime("done")
 
