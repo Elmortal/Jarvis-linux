@@ -51,9 +51,9 @@ if not Path("/lib/ld-musl-x86_64.so.1").exists():
     assert not problem, problem
     print("окно: Qt открывает страницу")
 PY
-if "$PY" -m pip install -q pytest; then
-  (cd /tmp && "$PY" -m pytest -q -p no:cacheprovider /src/tests)
-fi
+"$PY" -m pip --version >/dev/null 2>&1 || "$PY" -m ensurepip >/dev/null  # окружение от uv бывает без pip
+"$PY" -m pip install -q pytest
+(cd /tmp && "$PY" -m pytest -q -p no:cacheprovider /src/tests)
 sh /src/install.sh --uninstall
 test ! -e "$HOME/.local/bin/jarvis"
 RUN

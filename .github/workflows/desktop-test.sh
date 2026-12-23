@@ -13,6 +13,15 @@ ok() { echo "✓ $*"; }
 wait_for() { for _ in $(seq 1 60); do if eval "$1"; then return 0; fi; sleep 0.5; done; echo "✗ не дождались: $1"; cat /tmp/jarvis.log; wmctrl -lx; exit 1; }
 
 sh install.sh --yes
+desktop-file-validate "$HOME/.local/share/applications/jarvis-linux.desktop"
+jarvis autostart on
+desktop-file-validate "$HOME/.config/autostart/jarvis-linux.desktop"
+grep Exec "$HOME/.config/autostart/jarvis-linux.desktop"
+jarvis autostart off
+test ! -e "$HOME/.config/autostart/jarvis-linux.desktop"
+ok "ярлык и автозапуск правильные"
+# Только для сведения: с серверов GitHub YouTube может не отвечать
+"$HOME/.local/share/jarvis-linux/venv/bin/python" -c 'from jarvis import info; v = info.youtube_search("музыка для работы"); print("YouTube: найдено", len(v), v[:1])' || true
 jarvis start > /tmp/jarvis.log 2>&1 &
 wait_for 'jarvis do "который час" 2>/dev/null'
 wait_for 'wmctrl -lx | grep -qi jarvis'
