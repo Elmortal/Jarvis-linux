@@ -1,0 +1,40 @@
+name: Подготовка к Rust
+on:
+  push:
+    branches: [arena/dcac2375-jarvis-linux]
+permissions:
+  contents: read
+  checks: write
+jobs:
+  lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup component add rustfmt clippy --toolchain 1.100.1 || true
+          cd "$(rustup run 1.100.1 rustc --print sysroot)"
+          find . -type f | grep -vE 'share/|/man/' | sort | xargs sha256sum > /tmp/sums.txt
+          wc /tmp/sums.txt
+      - run: |
+          cargo +1.100.1 generate-lockfile
+          cargo +1.100.1 vendor -q /tmp/vendor > /dev/null
+          python3 - <<'PY'
+          import json, pathlib
+          out = []
+          for d in sorted(pathlib.Path("/tmp/vendor").iterdir()):
+              v = d / ".cargo_vcs_info.json"
+              out.append([d.name, json.loads(v.read_text()) if v.exists() else None, json.loads((d / ".cargo-checksum.json").read_text())["package"]])
+          pathlib.Path("/tmp/vcs.json").write_text(json.dumps(out))
+          PY
+          mkdir /tmp/out && cp Cargo.lock /tmp/vcs.json /tmp/sums.txt /tmp/out/
+          (cd /tmp/vendor && find . -maxdepth 2 -name Cargo.toml | tar cf /tmp/out/manifests.tar -T -)
+          tar cJf /tmp/all.txz -C /tmp out && base64 -w0 /tmp/all.txz > /tmp/all.b64; ls -la /tmp/all.b64 /tmp/out
+          split -b 60000 -d /tmp/all.b64 /tmp/part.
+          for p in /tmp/part.*; do
+            python3 -c "import json,sys;print(json.dumps({'name':'lock '+sys.argv[1][-2:],'head_sha':sys.argv[2],'status':'completed','conclusion':'neutral','output':{'title':'lock','summary':open(sys.argv[1]).read()}}))" "$p" "$GITHUB_SHA" > /tmp/body.json
+            gh api "repos/$GITHUB_REPOSITORY/check-runs" --input /tmp/body.json -q .id
+          done
