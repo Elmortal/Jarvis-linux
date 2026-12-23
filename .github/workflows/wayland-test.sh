@@ -6,7 +6,7 @@ HERE=$(readlink -f "$0")
 
 if [ "$(id -u)" = 0 ]; then
   case $1 in
-    kde) EXTRA="kwin spectacle" ;;
+    kde) EXTRA="kwin spectacle plasma-workspace" ;;
     sway) EXTRA="sway grim wtype hyprland" ;;
   esac
   # shellcheck disable=SC2086
@@ -135,6 +135,19 @@ PY
   say "первый рабочий стол"
   # shellcheck disable=SC2016
   wait_for '[ "$(kwin desktop)" = "$WAS" ]' 10
+
+  # Макросы, клавиши, буфер обмена и выбор устройства звука
+  foot sh -c 'read -r x; echo "$x" > /tmp/typed; read -r x; echo "$x" > /tmp/played; sleep 1' &
+  sleep 3
+  say "напечатай Привет, мир!"
+  say "нажми энтер"
+  wait_for 'grep -qi "привет, мир" /tmp/typed 2>/dev/null' 10
+  ok "напечатано: $(cat /tmp/typed)"
+  # Klipper живёт внутри панели Plasma, здесь его загружает маленькое окно
+  printf 'import QtQuick\nimport org.kde.plasma.private.clipboard\nItem { KlipperInterface {} }\n' > /tmp/klipper.qml
+  $(command -v qml6 || echo /usr/lib/qt6/bin/qml) -a widget /tmp/klipper.qml > /tmp/klipper.log 2>&1 &
+  "$PY" "$(dirname "$HERE")/features-test.py" kde
+  sleep 2
 else
   say "на весь экран"
   wait_for 'swaymsg -t get_tree | jq -e ".. | objects | select(.app_id==\"foot\" and .fullscreen_mode==1)" >/dev/null' 10

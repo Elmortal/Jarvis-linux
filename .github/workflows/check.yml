@@ -103,8 +103,13 @@ jobs:
           set -o pipefail
           sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0
           sudo modprobe udmabuf || true
-          [ ! -e /dev/udmabuf ] || { sudo chmod 666 /dev/udmabuf; dev="--device /dev/udmabuf"; }
-          docker run --rm ${dev:-} --cap-add SYS_NICE --shm-size=1g --security-opt seccomp=unconfined --security-opt apparmor=unconfined -v "$PWD:/src:ro" archlinux:latest bash /src/.github/workflows/wayland-test.sh ${{ matrix.desktop }} 2>&1 | tee log
+          dev=()
+          [ ! -e /dev/udmabuf ] || { sudo chmod 666 /dev/udmabuf; dev+=(--device /dev/udmabuf); }
+          if [ ${{ matrix.desktop }} = kde ]; then  # чужая клавиатура, с которой запишется макрос
+            sudo modprobe uinput || { sudo apt-get install -yq "linux-modules-extra-$(uname -r)" >/dev/null && sudo modprobe uinput; } || true
+            [ ! -e /dev/uinput ] || { sudo chmod 666 /dev/uinput; dev+=(--device /dev/uinput -v /dev/input:/dev/input --device-cgroup-rule 'c 13:* rmw'); }
+          fi
+          docker run --rm "${dev[@]}" --cap-add SYS_NICE --shm-size=1g --security-opt seccomp=unconfined --security-opt apparmor=unconfined -v "$PWD:/src:ro" archlinux:latest bash /src/.github/workflows/wayland-test.sh ${{ matrix.desktop }} 2>&1 | tee log
       - if: always()
         run: |
           text=$(tr '\r' '\n' < log | grep -v '━\|^[a-z0-9-]*: [0-9]*%$' | grep . | tail -n 55 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')

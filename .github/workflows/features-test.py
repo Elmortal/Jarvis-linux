@@ -1,0 +1,148 @@
+"""Макросы, клавиши, буфер обмена и выбор устройства звука в настоящем сеансе. Jarvis уже запущен.
+
+Запуск: features-test.py kde|x11, когда активно окно терминала, который ждёт строку для /tmp/played.
+"""
+
+import fcntl
+import os
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from jarvis import config
+from jarvis.cli import call
+from jarvis.system import clipboard, keys, record, run
+
+KDE = sys.argv[1] == "kde"
+TERM = "foot" if KDE else "xterm"
+KEY = {"a": 30, "b": 48, "c": 46, "enter": 28}
+
+
+def ok(text):
+    print("✓", text, flush=True)
+
+
+def wait(check, what, seconds=12):
+    end = time.time() + seconds
+    while time.time() < end:
+        got = check()
+        if got:
+            return got
+        time.sleep(0.3)
+    print(f"✗ {what}\n  клавиши: {({k: v for k, v in call('/api/hotkeys').items() if k in ('note', 'problems', 'windows', 'active')})}", flush=True)
+    for name in ("/tmp/jarvis.log", "/tmp/klipper.log"):
+        if os.path.exists(name):
+            print("---", name, *Path(name).read_text(errors="replace").splitlines()[-12:], sep="\n", flush=True)
+    sys.exit(1)
+
+
+def tap(*names):
+    return [[40, kind, KEY[n]] for n in names for kind in ("down", "up")]
+
+
+# --- клавиши: общий набор, набор окна и макрос по клавише
+
+print("ввод:", keys.method())
+call("/api/import", {
+    "app": config.APP, "settings": {}, "macros": [{"id": "abc", "title": "Проверка", "steps": tap("a", "b", "c", "enter")}],
+    "hotkeys": [
+        {"title": "Везде", "keys": [{"key": "super+f8", "do": "clipboard.copy", "arg": "из клавиши"}, {"key": "super+f9", "do": "macro.record"}, {"key": "super+w", "do": "listen"}]},
+        {"title": "Терминал", "match": [TERM], "keys": [{"key": "f6", "do": "macro.play", "arg": "abc"}]},
+        {"title": "Игра", "match": ["steam_app_730"], "keys": [{"key": "f6", "do": "volume.up"}]},
+    ],
+}, timeout=20)
+state = wait(lambda: (s := call("/api/hotkeys"))["ready"] and len(s["active"]) == 2 and s, f"окно {TERM} не замечено")
+print("окна:", [w["cls"] for w in state["windows"]], "занято другими:", state["problems"])
+time.sleep(1)
+keys.press("f6")
+wait(lambda: Path("/tmp/played").exists() and Path("/tmp/played").read_text().strip() == "abc", "макрос по F6 не напечатал abc")
+ok("клавиша из набора окна запустила макрос, он напечатал abc")
+
+# --- буфер обмена
+
+wait(lambda: not call("/api/clips")["note"], "история буфера не ведётся", 20)
+clipboard.write("первый текст")
+wait(lambda: [c["text"] for c in call("/api/clips")["items"]][:1] == ["первый текст"], "скопированное не попало в историю")
+keys.press("super+f8")
+wait(lambda: [c["text"] for c in call("/api/clips")["items"]][:2] == ["из клавиши", "первый текст"], "общая клавиша не сработала")
+ok("общая клавиша сработала, оба текста в истории буфера")
+call(f"/api/clips/{call('/api/clips')['items'][1]['id']}/copy", {})
+wait(lambda: clipboard.read() == "первый текст", "текст из истории не вернулся в буфер")
+ok("текст из истории вернулся в буфер")
+
+# --- запись макроса
+
+if KDE:
+    recorder = record.Recorder(lambda: None, print)
+    recorder._follow_kwin()
+    for x, y in ((300, 200), (640, 410)):
+        keys.send("move", x, y)
+        time.sleep(0.3)
+    wait(lambda: [p[1:] for p in recorder.track][-1:] == [(640, 410)], f"указатель не отслеживается: {recorder.track}")
+    ok(f"указатель: {[p[1:] for p in recorder.track]}, экран {recorder.screen}")
+    recorder.stop()
+
+
+class Keyboard:
+    """Чужая клавиатура для чтения из /dev/input."""
+
+    def __init__(self):
+        self.fd = os.open("/dev/uinput", os.O_WRONLY)
+        fcntl.ioctl(self.fd, 0x40045564, 1)
+        for code in range(1, 120):
+            fcntl.ioctl(self.fd, 0x40045565, code)
+        os.write(self.fd, struct.pack("80sHHHHi256i", b"Test keyboard", 3, 1, 2, 3, 0, *[0] * 256))
+        fcntl.ioctl(self.fd, 0x5501)
+        time.sleep(1)
+
+    def send(self, kind, code):
+        os.write(self.fd, struct.pack("llHHi", 0, 0, 1, code, int(kind == "down")) + struct.pack("llHHi", 0, 0, 0, 0, 0))
+
+
+send = keys.send
+if KDE:
+    if not os.access("/dev/uinput", os.W_OK):
+        print("– запись с клавиатуры не проверена: нет /dev/uinput")
+        send = None
+    else:
+        send = Keyboard().send
+        subprocess.run("sudo chmod a+r /dev/input/event*", shell=True, check=True)
+        print("устройства:", *(Path(p).read_text().strip() for p in sorted(map(str, Path("/sys/class/input").glob("event*/device/name")))), sep=" | ")
+if send:
+    call("/api/macros/record", {"title": "запись"})
+    wait(lambda: call("/api/macros")["status"]["state"] == "recording", "запись не началась")
+    time.sleep(0.5)
+    for pause, kind, code in ([0, "down", 29], *tap("a", "c"), [0, "up", 29], *tap("b"), [0, "down", 125]):
+        time.sleep(pause / 1000)
+        send(kind, code)
+    time.sleep(0.3)
+    call("/api/macros/finish", {})
+    send("up", 125)
+    lines = next(m for m in call("/api/macros")["items"] if m["title"] == "Запись")["lines"]
+    assert lines == ["Ctrl + A", "Ctrl + C", "B"], lines
+    ok(f"записан макрос: {lines}")
+
+# --- куда идёт звук
+
+if KDE:
+    run("pactl", "load-module", "module-null-sink", "sink_name=buds", "sink_properties=device.description=Наушники")
+    time.sleep(1)
+    Path("/tmp/long.raw").write_bytes(b"\0" * 44100 * 2 * 60)
+    music = subprocess.Popen(["paplay", "--raw", "--rate=44100", "--channels=1", "--format=s16le", "/tmp/long.raw"])
+    time.sleep(1)
+    print("устройства звука:", [(o["title"], o["kind"], o["active"]) for o in call("/api/outputs")["items"]])
+    print("ответ:", call("/api/command", {"text": "переключи звук на наушники", "wait": True}, timeout=30))
+    wait(lambda: run("pactl", "get-default-sink").strip() == "buds", "звук не переключился")
+    index = next(line.split("\t")[0] for line in run("pactl", "list", "short", "sinks").splitlines() if "\tbuds\t" in line)
+    wait(lambda: run("pactl", "list", "short", "sink-inputs").split("\t")[1] == index, "играющая музыка осталась на старом устройстве")
+    music.kill()
+    ok("звук и уже играющая музыка перешли в наушники")
+    run("pactl", "set-default-sink", "out")
+
+# --- после выхода из окна его клавиши свободны
+
+if not KDE:
+    subprocess.run(["wmctrl", "-a", "Проба"], check=False)
+print("клавиши сейчас:", call("/api/hotkeys")["active"])

@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from . import info
 from .catalog import Item, _game_names
 from .engine import Assistant
-from .system import sound
+from .system import keys, sound
 
 APPS = {
     "firefox": "Firefox", "org.telegram.desktop": "Telegram", "discord": "Discord", "steam": "Steam", "spotify": "Spotify", "code": "Visual Studio Code",
@@ -50,7 +50,34 @@ def fill(a: Assistant) -> None:
     ]
 
 
+def _typed(*combos: str) -> list[list]:
+    steps: list[list] = []
+    for combo in combos:
+        codes = keys.parse(combo)
+        steps += [[120, "down", c] for c in codes] + [[60, "up", c] for c in reversed(codes)]
+    return steps
+
+
+def features(a: Assistant) -> None:
+    """Макросы, клавиши и история буфера для показа."""
+    click = [[400, "down", 0x110], [70, "up", 0x110]]
+    a.macro.merge([
+        {"id": "buy", "title": "Закупка", "screen": [0, 0, 1920, 1080], "steps": [*_typed("b"), [300, "move", 1240, 610], *click, [250, "move", 1240, 660], *click, *_typed("esc")]},
+        {"id": "farm", "title": "Рубить дерево", "repeat": 0, "gap": 0.5, "steps": [[0, "down", 17], [900, "up", 17], [100, "down", 0x110], [2600, "up", 0x110]], "screen": None},
+    ])
+    a.hotkeys.save([
+        {"id": "all", "title": "Везде", "keys": [{"key": "super+z", "do": "listen"}, {"key": "super+f9", "do": "macro.record"}, {"key": "super+f10", "do": "sound.output"}]},
+        {"id": "cs", "title": "Counter-Strike 2", "match": ["steam_app_730"], "keys": [{"key": "f6", "do": "macro.play", "arg": "buy"}, {"key": "f7", "do": "command", "arg": "громкость 30"}]},
+        {"id": "terraria", "title": "Terraria", "match": ["steam_app_105600"], "keys": [{"key": "f6", "do": "macro.play", "arg": "farm"}]},
+    ])
+    for text in ("ул. Садовая, 14, подъезд 2, домофон 45", "https://wiki.archlinux.org/title/KDE", "sudo pacman -Syu", "Встреча переносится на пятницу, 17:00. Захвати, пожалуйста, договор."):
+        a.clips.add(text)
+    a.clips.pin(a.clips.items[-1]["id"], True)
+    a.reload()
+
+
 def after_start(a: Assistant) -> None:
+    features(a)
     morning = (datetime.now() + timedelta(days=1)).replace(hour=8, minute=0, second=0)
     a.planner.add("reminder", datetime.now() + timedelta(hours=3), "Забрать посылку")
     a.planner.add("command", morning, "доброе утро", "weekdays")

@@ -37,6 +37,15 @@ wait_for 'test -s /tmp/typed'
 ok "напечатано: $(cat /tmp/typed)"
 grep -qi "привет, мир" /tmp/typed
 
+xterm -T Макрос -e sh -c 'read -r x; echo "$x" > /tmp/played; sleep 1' &
+wait_for 'wmctrl -l | grep -q Макрос'
+wmctrl -a Макрос
+sleep 1
+"$HOME/.local/share/jarvis-linux/venv/bin/python" .github/workflows/features-test.py x11
+sleep 2
+wmctrl -xa xterm
+sleep 1
+
 say "разверни окно"
 wait_for 'xprop -id "$(xprop -root _NET_ACTIVE_WINDOW | grep -o "0x[0-9a-f]*")" _NET_WM_STATE | grep -q MAXIMIZED'
 ok "окно развёрнуто"

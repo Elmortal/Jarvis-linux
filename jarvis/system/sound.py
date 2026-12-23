@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import re
+import time
 
-from . import Fail, dbus, demo, has, need, run, spawn
+from . import Fail, dbus, demo, demo_log, has, need, run, spawn
 
 
 def _tool() -> str:
@@ -64,6 +66,137 @@ def mute(state: str, kind: str = "sink") -> None:
         word = {"on": "mute" if kind == "sink" else "nocap", "off": "unmute" if kind == "sink" else "cap",
                 "toggle": "toggle"}[state]
         run("amixer", "-q", "sset", "Master" if kind == "sink" else "Capture", word)
+
+
+# --- куда идёт звук ---------------------------------------------------------
+
+KINDS = {"headphones": "Наушники", "speakers": "Колонки", "tv": "Телевизор или монитор", "": "Звуковое устройство"}
+
+
+def _kind(text: str, bluetooth: bool = False) -> str:
+    text = text.lower()
+    if re.search(r"headphone|headset|earbud|earphone|hands-free|airpod|\bbuds|наушник|гарнитур", text):
+        return "headphones"
+    if re.search(r"hdmi|displayport|\btv\b", text):
+        return "tv"
+    if re.search(r"speaker|lineout|line out|колонк|динамик", text):
+        return "speakers"
+    return "headphones" if bluetooth else ""
+
+
+def _pactl(*args: str) -> str:
+    return run("env", "LC_ALL=C", "pactl", *args)  # вывод pactl переводится
+
+
+def _sinks() -> list[dict]:
+    """Устройства с портами. Старый pactl не умеет JSON, тогда разбираем его обычный вывод."""
+    try:
+        raw = json.loads(_pactl("--format=json", "list", "sinks"))
+        return [{
+            "name": s["name"], "title": s.get("description") or s["name"], "props": s.get("properties") or {}, "port": s.get("active_port") or "",
+            "ports": [{"name": p["name"], "title": p.get("description") or p["name"], "type": p.get("type") or "", "off": p.get("availability") == "not available"}
+                      for p in s.get("ports") or []],
+        } for s in raw]
+    except (Fail, ValueError, KeyError, TypeError):
+        pass
+    out: list[dict] = []
+    for block in re.split(r"^Sink #", _pactl("list", "sinks"), flags=re.M)[1:]:
+        def field(name: str, text: str = block) -> str:
+            found = re.search(rf"^\t{name}: (.*)$", text, re.M)
+            return found[1].strip() if found else ""
+
+        ports = re.search(r"^\tPorts:\n((?:\t\t.*\n?)+)", block, re.M)
+        out.append({
+            "name": field("Name"), "title": field("Description") or field("Name"), "port": field("Active Port"),
+            "props": dict(re.findall(r'^\t\t([\w.-]+) = "(.*)"$', block, re.M)),
+            "ports": [{"name": m[1], "title": m[2], "type": m[2], "off": "not available" in m[3]}
+                      for m in re.finditer(r"^\t\t(\S+): (.*?) \((.*)\)$", ports[1] if ports else "", re.M)],
+        })
+    return out
+
+
+def outputs() -> list[dict]:
+    """Куда можно направить звук: id, название, вид и какое устройство выбрано сейчас."""
+    if demo():
+        return [
+            {"id": "speakers", "title": "Встроенный звук", "kind": "speakers", "active": demo_state["output"] == "speakers"},
+            {"id": "buds", "title": "Sony WH-1000XM5", "kind": "headphones", "active": demo_state["output"] == "buds"},
+            {"id": "hdmi", "title": "LG TV", "kind": "tv", "active": demo_state["output"] == "hdmi"},
+        ]
+    if has("pactl"):
+        try:
+            current = _pactl("get-default-sink").strip()
+        except Fail:
+            current = (re.search(r"^Default Sink: (.*)$", _pactl("info"), re.M) or ["", ""])[1]
+        out = []
+        for sink in _sinks():
+            props = sink["props"]
+            about = " ".join((sink["name"], sink["title"], props.get("device.form_factor", ""), props.get("device.icon_name", "")))
+            bluetooth = props.get("device.api") == "bluez5" or sink["name"].startswith("bluez_")
+            ports = [p for p in sink["ports"] if not p["off"]]
+            if len(ports) > 1:  # например, колонки и наушники в разных гнёздах одной карты
+                out += [{
+                    "id": f"{sink['name']}|{p['name']}", "title": f"{p['title']} ({sink['title']})", "kind": _kind(f"{p['name']} {p['title']} {p['type']}") or _kind(about),
+                    "active": sink["name"] == current and p["name"] == sink["port"],
+                } for p in ports]
+                continue
+            port = f"{ports[0]['name']} {ports[0]['title']} {ports[0]['type']}" if ports else ""
+            out.append({"id": sink["name"], "title": sink["title"], "kind": _kind(f"{about} {port}", bluetooth), "active": sink["name"] == current})
+        return out
+    if has("wpctl"):
+        part = re.search(r"Sinks:\n(.*?)\n[^\n\d]*\n", run("wpctl", "status"), re.S)
+        return [{"id": m[2], "title": m[3].strip(), "kind": _kind(m[3]), "active": bool(m[1])}
+                for m in re.finditer(r"^\W*?(\*)?\s*(\d+)\. (.*?)(?:\s*\[vol:.*)?$", part[1] if part else "", re.M)]
+    need("pactl", "wpctl", what="Выбор устройства звука")
+    return []
+
+
+def set_output(item: dict) -> None:
+    """Делает устройство основным и переводит на него то, что уже играет."""
+    if demo():
+        demo_state["output"] = item["id"]
+        demo_log.append(f"звук в {item['title']}")
+        return
+    if not has("pactl"):
+        run("wpctl", "set-default", item["id"])
+        return
+    sink, _, port = item["id"].partition("|")
+    _pactl("set-default-sink", sink)
+    if port:
+        _pactl("set-sink-port", sink, port)
+    time.sleep(0.3)  # обычно программы переходят сами, вручную переводим только отставших
+    index = next((line.split("\t")[0] for line in _pactl("list", "short", "sinks").splitlines() if line.split("\t")[1:2] == [sink]), "")
+    for line in _pactl("list", "short", "sink-inputs").splitlines():
+        stream, where = line.split("\t")[:2]
+        if index and where != index:
+            try:
+                _pactl("move-sink-input", stream, sink)
+            except Fail:
+                continue  # поток успел закончиться или привязан к своему устройству
+
+
+demo_state = {"output": "speakers"}
+
+
+def bluetooth_audio() -> list[dict]:
+    """Сопряжённые, но не подключённые наушники и колонки Bluetooth."""
+    if demo():
+        return []
+    try:
+        objects = dbus.call("org.bluez", "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects", bus="SYSTEM")[0]
+    except (Fail, IndexError):
+        return []
+    out = []
+    for path, faces in objects.items():
+        about = {k: v[1] for k, v in faces.get("org.bluez.Device1", {}).items()}
+        if about.get("Paired") and not about.get("Connected") and str(about.get("Icon", "")).startswith("audio-"):
+            title = about.get("Alias") or about.get("Name") or "Bluetooth"
+            out.append({"path": path, "title": title, "kind": _kind(f"{about['Icon']} {title}", True)})
+    return out
+
+
+def bluetooth_connect(path: str) -> None:
+    dbus.call("org.bluez", path, "org.bluez.Device1", "Connect", bus="SYSTEM", timeout=20)
 
 
 # --- MPRIS ------------------------------------------------------------------

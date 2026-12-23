@@ -23,6 +23,7 @@ HELP = """\
   jarvis start --hidden      запустить в фоне, без окна
   jarvis do "открой ютуб"    выполнить команду
   jarvis listen              послушать одну фразу без имени — удобно повесить на клавишу
+  jarvis press super+f9      выполнить действие, назначенное сочетанию в разделе «Клавиши»
   jarvis stop                остановить речь и выполняющиеся действия
   jarvis quit                завершить работу
   jarvis doctor              проверить, что работает на этом компьютере
@@ -84,6 +85,7 @@ class Runtime:
         self.server = Server(self.assistant, port, host, open_access=demo)
         self.server.on_quit = self.quit
         self.server.on_show = self.show_requested.set
+        self.assistant.on_show = self.show
         self._ready = threading.Event()
         self._error: Exception | None = None
         self._thread = threading.Thread(target=self._serve, name="server", daemon=True)
@@ -117,6 +119,15 @@ class Runtime:
         except Exception as exc:
             self._error = exc
             self._ready.set()
+
+    def show(self) -> None:
+        """Окно на передний план. Без Qt интерфейс живёт в браузере: открываем вкладку, если её закрыли."""
+        if self.server.has_window:
+            self.show_requested.set()
+        elif not self.demo and not self.server.sockets:
+            from . import window
+
+            window.open_browser(self.url(token=True))
 
     def start(self) -> None:
         self.assistant.start()
@@ -259,6 +270,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("text", nargs="+")
     for name in ("listen", "stop", "quit", "doctor", "setup-keys"):
         sub.add_parser(name)
+    p = sub.add_parser("press")
+    p.add_argument("key")
     p = sub.add_parser("models")
     p.add_argument("action", nargs="?", choices=("list", "install", "remove"), default="list")
     p.add_argument("id", nargs="*")
@@ -280,6 +293,9 @@ def main(argv: list[str] | None = None) -> int:
             return do(args)
         if args.cmd in ("listen", "stop", "quit"):
             call(f"/api/{args.cmd}", {})
+            return 0
+        if args.cmd == "press":
+            call("/api/hotkeys/press", {"key": args.key})
             return 0
         if args.cmd == "doctor":
             from . import doctor

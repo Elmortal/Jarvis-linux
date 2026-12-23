@@ -159,7 +159,7 @@ def run_qt(rt: "Runtime", hidden: bool) -> None:
 
     add("Открыть", show)
     if rt.assistant.voice:
-        add("Говорить", lambda: rt.assistant.voice.listen_once())
+        add("Говорить", lambda: rt.assistant.hotkey("listen", ""))
         mic = add("Слушать микрофон", lambda on: rt.assistant.update_settings({"voice": {"enabled": on}}))
         mic.setCheckable(True)
         menu.aboutToShow.connect(lambda: mic.setChecked(bool(rt.assistant.settings.get("voice.enabled"))))
