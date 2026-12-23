@@ -75,7 +75,7 @@ fi
 [ "$(uname -s)" = Linux ] || die "Этот установщик только для Linux."
 [ "$(id -u)" -ne 0 ] || die "Запустите установщик от обычного пользователя, без sudo: он сам спросит пароль, если понадобится."
 
-ID='' ID_LIKE='' PRETTY_NAME=Linux
+ID='' PRETTY_NAME=Linux
 for f in /etc/os-release /usr/lib/os-release; do
   # shellcheck disable=SC1090
   if [ -r "$f" ]; then . "$f"; break; fi

@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.9", "3.11", "3.14"]
+        python: ["3.10", "3.12", "3.14"]  # 3.9 проверяется в контейнере rockylinux:9
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -48,4 +48,11 @@ jobs:
       - name: Установка в ${{ matrix.image }}
         env:
           IMAGE: ${{ matrix.image }}
-        run: docker run --rm -v "$PWD:/src:ro" "$IMAGE" sh /src/.github/workflows/install-test.sh
+        run: |
+          set -o pipefail
+          docker run --rm -v "$PWD:/src:ro" "$IMAGE" sh /src/.github/workflows/install-test.sh 2>&1 | tee log
+      - name: Конец журнала в сводку
+        if: always()
+        run: |
+          text=$(tail -c 3500 log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          echo "::${{ job.status == 'success' && 'notice' || 'error' }} title=${{ matrix.image }}::$text"

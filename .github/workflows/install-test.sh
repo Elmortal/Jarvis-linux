@@ -33,8 +33,13 @@ PY
 else
   test -e /lib/ld-musl-x86_64.so.1
 fi
+PY=$HOME/.local/share/jarvis-linux/venv/bin/python
+"$PY" --version
+if "$PY" -m pip install -q pytest; then
+  (cd /tmp && "$PY" -m pytest -q -p no:cacheprovider /src/tests)
+fi
 sh /src/install.sh --uninstall
 test ! -e "$HOME/.local/bin/jarvis"
 RUN
 chmod 755 /tmp/run.sh
-su tester -s /bin/sh -c "HOME=/home/tester USER=tester sh /tmp/run.sh"
+sudo -H -u tester sh /tmp/run.sh
