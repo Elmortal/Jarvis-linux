@@ -45,7 +45,9 @@ if not Path("/lib/ld-musl-x86_64.so.1").exists():
     assert not lost, lost
     # В контейнере нет экрана и песочницы Chromium, проверяем сам Qt
     os.environ.update(QT_QPA_PLATFORM="offscreen", QTWEBENGINE_DISABLE_SANDBOX="1")
-    print("окно:", window.qt_problem() or "Qt открывает страницу")
+    problem = window.qt_problem()
+    assert not problem, problem
+    print("окно: Qt открывает страницу")
 PY
 if "$PY" -m pip install -q pytest; then
   (cd /tmp && "$PY" -m pytest -q -p no:cacheprovider /src/tests)

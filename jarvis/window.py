@@ -50,10 +50,14 @@ def missing_libraries() -> list[str]:
     if not folder:
         return []
     files = [folder / "lib/libQt6WebEngineCore.so.6", *folder.glob("plugins/platforms/libqxcb.so"), *folder.glob("plugins/platforms/libqwayland*.so")]
-    try:
-        out = subprocess.run(["ldd", *map(str, files)], capture_output=True, text=True, timeout=20, env=child_env()).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return []
+    # Спрашиваем сам загрузчик: программы ldd в части дистрибутивов нет
+    loader = next((x for x in ("/lib64/ld-linux-x86-64.so.2", "/lib/ld-linux-aarch64.so.1") if Path(x).exists()), "")
+    out = ""
+    for file in files:
+        try:
+            out += subprocess.run([loader, "--list", str(file)], capture_output=True, text=True, timeout=20, env=child_env()).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return []
     return sorted(set(re.findall(r"^\s*(\S+) => not found", out, re.M)))
 
 
@@ -88,7 +92,11 @@ def qt_problem() -> str:
     if lost:
         return "не хватает библиотек: " + ", ".join(lost)
     lines = [line.strip() for line in done.stderr.splitlines() if line.strip()]
-    return next((x for x in lines if re.search("fatal|sandbox|could not|error", x, re.I)), lines[-1] if lines else f"Qt завершился с кодом {done.returncode}")
+    for clue in ("ImportError", "FATAL|sandbox", "(?i)could not|cannot"):
+        for line in lines:
+            if re.search(clue, line):
+                return line
+    return lines[-1] if lines else f"Qt завершился с кодом {done.returncode}"
 
 
 def run_qt(rt: "Runtime", hidden: bool) -> None:

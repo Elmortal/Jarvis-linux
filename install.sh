@@ -180,6 +180,10 @@ libxkbcommon-x11.so.0 libxkbcommon-x11-0 libxkbcommon-x11 libxkbcommon-x11 libxk
 libxkbfile.so.1 libxkbfile1 libxkbfile libxkbfile libxkbfile1 libxkbfile x11-libs/libxkbfile
 libXcomposite.so.1 libxcomposite1 libXcomposite libxcomposite libXcomposite1 libXcomposite x11-libs/libXcomposite
 libXdamage.so.1 libxdamage1 libXdamage libxdamage libXdamage1 libXdamage x11-libs/libXdamage
+libXfixes.so.3 libxfixes3 libXfixes libxfixes libXfixes3 libXfixes x11-libs/libXfixes
+libXext.so.6 libxext6 libXext libxext libXext6 libXext x11-libs/libXext
+libgssapi_krb5.so.2 libgssapi-krb5-2 krb5-libs krb5 krb5 mit-krb5-libs app-crypt/mit-krb5
+libatomic.so.1 libatomic1 libatomic gcc-libs libatomic1 libatomic sys-devel/gcc
 libXrandr.so.2 libxrandr2 libXrandr libxrandr libXrandr2 libXrandr x11-libs/libXrandr
 libXtst.so.6 libxtst6 libXtst libxtst libXtst6 libXtst x11-libs/libXtst
 libEGL.so.1 libegl1 libglvnd-egl libglvnd libglvnd libglvnd media-libs/libglvnd
