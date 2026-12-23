@@ -24,7 +24,7 @@ ok() { echo "✓ $*"; }
 say() { jarvis "do" "$1"; }
 wait_for() {
   for _ in $(seq 1 "${2:-60}"); do if eval "$1"; then return 0; fi; sleep 0.5; done
-  echo "✗ не дождались: $1"; tail -20 /tmp/jarvis.log /tmp/session.log 2>/dev/null; exit 1
+  echo "✗ не дождались: $1"; for f in /tmp/session.log /tmp/jarvis.log; do echo "--- $f"; tail -n 20 "$f"; done; exit 1
 }
 export PATH="$HOME/.local/bin:$PATH"
 PY=$HOME/.local/share/jarvis-linux/venv/bin/python
