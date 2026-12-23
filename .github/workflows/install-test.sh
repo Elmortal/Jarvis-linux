@@ -4,7 +4,7 @@ set -eu
 if command -v apt-get >/dev/null; then apt-get update -q && apt-get install -yq sudo curl
 elif command -v dnf >/dev/null; then dnf install -yq sudo shadow-utils curl --allowerasing
 elif command -v pacman >/dev/null; then pacman -Syu --noconfirm sudo curl
-elif command -v zypper >/dev/null; then zypper -n install sudo shadow curl tar gzip
+elif command -v zypper >/dev/null; then zypper -n install sudo shadow curl tar gzip || [ $? = 106 ]  # 106 — одно из зеркал не ответило
 elif command -v xbps-install >/dev/null; then xbps-install -Syu xbps && xbps-install -Sy sudo shadow curl
 elif command -v apk >/dev/null; then apk add sudo shadow curl
 fi

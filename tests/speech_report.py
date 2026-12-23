@@ -41,9 +41,16 @@ demo.fill(a)
 a.catalog.scan()
 a.reload()
 
+
+
+def memory() -> int:
+    return int(Path("/proc/self/statm").read_text().split()[1]) * 4096 // 10**6
+
+
 worst = 1.0
 clips = {v: [Speaker(v).render(p, 1.0) for p in PHRASES] for v in ("piper-dmitri", "piper-ruslan", "piper-denis", "piper-irina")}
 for model in ("vosk-small-ru", "gigaam-v3-ru"):
+    before = memory()
     rec = Recognizer(model, ["джарвис", "ютуб", "телеграм", "дискорд"] if model == "vosk-small-ru" else None)
     for voice, sounds in clips.items():
         named = right = 0
@@ -64,4 +71,5 @@ for model in ("vosk-small-ru", "gigaam-v3-ru"):
         n = len(PHRASES)
         worst = min(worst, right / n)
         print(f"{model:14} {voice:13} имя {named}/{n}, команда {right}/{n}, {spent / length:.2f} с на секунду речи" + (f"; ошибки: {' | '.join(misses)}" if misses else ""))
+    print(f"{model:14} занимает памяти: {memory() - before} МБ")
 sys.exit(worst < 0.6)

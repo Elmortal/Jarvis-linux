@@ -43,10 +43,10 @@ def _voice(name: str, title: str, note: str, size: int, sha: str) -> Model:
 MODELS = {m.id: m for m in (
     Model("silero-vad", "vad", "Silero VAD", "Находит речь в звуке", _BASE + "asr-models/silero_vad.onnx", 643854,
           "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6", "MIT"),
-    Model("vosk-small-ru", "stt", "Быстрая", "24 МБ, подходит слабым компьютерам",
+    Model("vosk-small-ru", "stt", "Быстрая", "24 МБ, для слабых компьютеров; имя и редкие слова слышит хуже",
           _BASE + "asr-models/sherpa-onnx-streaming-zipformer-small-ru-vosk-int8-2025-08-16.tar.bz2", 24110855,
           "6ba68a01ff3c5445aaf2d61e9b97b026f1149dcc9049d11af3f44f55176341d8", "Apache-2.0"),
-    Model("gigaam-v3-ru", "stt", "Точная", "163 МБ, лучше слышит имена и названия, больше грузит процессор",
+    Model("gigaam-v3-ru", "stt", "Точная", "163 МБ, понимает заметно лучше; нужны 4 ядра и 4 ГБ памяти",
           _BASE + "asr-models/sherpa-onnx-nemo-ctc-giga-am-v3-russian-2025-12-16.tar.bz2", 163286197,
           "e1291d704460cab4a01716081170c86c12f6b15338a1534f71cc5956922adb52", "MIT"),
     _voice("dmitri", "Дмитрий", "мужской, спокойный", 21129441, "7636793307f634ce54c6e65528a91a61683114f1a6635a08caf64ba6c54e6a63"),

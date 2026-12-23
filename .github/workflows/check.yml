@@ -39,7 +39,7 @@ jobs:
           - fedora:latest
           - archlinux:latest
           - opensuse/tumbleweed
-          - opensuse/leap:15.6
+          - opensuse/leap:16.0
           - rockylinux:9
           - ghcr.io/void-linux/void-glibc-full:latest
           - alpine:latest

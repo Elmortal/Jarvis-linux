@@ -26,6 +26,17 @@ CACHE_DIR = _xdg("XDG_CACHE_HOME", ".cache")
 MODELS_DIR = Path(os.environ.get("JARVIS_MODELS") or DATA_DIR / "models")
 PACKS_DIR = CONFIG_DIR / "packs"  # свои TOML-наборы команд
 
+
+
+def _default_stt() -> str:
+    """Точная модель понимает заметно больше, но ей нужны процессор и память."""
+    try:
+        memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (ValueError, OSError):
+        memory = 0
+    return "gigaam-v3-ru" if (os.cpu_count() or 1) >= 4 and memory > 3.5e9 else "vosk-small-ru"
+
+
 DEFAULTS: dict[str, Any] = {
     "assistant": {
         "name": "Джарвис",
@@ -37,7 +48,7 @@ DEFAULTS: dict[str, Any] = {
     },
     "voice": {
         "enabled": True,
-        "stt": "vosk-small-ru",
+        "stt": _default_stt(),
         "tts": "piper-dmitri",
         "speed": 1.0,
         "volume": 1.0,
