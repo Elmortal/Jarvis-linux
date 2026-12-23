@@ -156,7 +156,10 @@ button.chip:hover, .chip[aria-pressed="true"] { background: color-mix(in srgb, v
 .lines { margin: 0; padding: 10px 14px 10px 44px; max-height: 300px; overflow-y: auto; background: var(--card); border-radius: 10px; font-size: 14px; }
 .lines li { padding: 2px 0; overflow-wrap: anywhere; }
 .lines li::marker { color: var(--dim); font-variant-numeric: tabular-nums; }
-.bind { display: grid; grid-template-columns: minmax(130px, auto) minmax(150px, 1fr) minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+.bind { display: grid; grid-template-columns: 136px minmax(0, 1.95fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.bind > .key { white-space: normal; padding: 0 6px; }
+.bind > .wide { grid-column: 2 / 4; }
+.bind > span { display: none; }
 .bind > p { grid-column: 1 / -1; margin-top: -4px; }
 .key { min-height: 38px; padding: 0 14px; border-radius: 9px; border: 1px solid var(--line); border-bottom-width: 3px; background: var(--raise); font-weight: 500; cursor: pointer; white-space: nowrap; }
 .key:hover, .key.wait { border-color: var(--accent); }
@@ -206,8 +209,7 @@ code { font: 13px/1.5 ui-monospace, "JetBrains Mono", monospace; background: var
   .bind { grid-template-columns: minmax(0, 1fr) auto; }
   .bind > .key { grid-column: 1; }
   .bind > .icon { grid-column: 2; grid-row: 1; }
-  .bind > :nth-child(2), .bind > :nth-child(3) { grid-column: 1 / -1; }
-  .bind > span:nth-child(3) { display: none; }
+  .bind > select, .bind > .wide, .bind > input { grid-column: 1 / -1; }
   .step { grid-template-columns: 20px 1fr auto; }
   .step > :nth-child(3) { grid-column: 2 / -1; grid-row: 2; }
 }

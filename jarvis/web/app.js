@@ -472,7 +472,7 @@ const LABEL = {
   numenter: "Num Enter", playpause: "Пауза музыки", next: "Следующий трек", prev: "Предыдущий трек", mute: "Без звука", volumeup: "Громче", volumedown: "Тише", print: "Print Screen",
 };
 let superName = "Super";
-const showKey = (k) => k.split("+").map((p) => (p === "super" ? superName : LABEL[p] || (/^num[\d./*]$/.test(p) ? `Num ${p[3]}` : p[0].toUpperCase() + p.slice(1)))).join(" + ");
+const showKey = (k) => k.split("+").sort((a, b) => (b === "super") - (a === "super")).map((p) => (p === "super" ? superName : LABEL[p] || (/^num[\d./*]$/.test(p) ? `Num ${p[3]}` : p[0].toUpperCase() + p.slice(1)))).join(" + ");
 
 function keyField(b, done) {
   // Сочетание задают нажатием. Пока ждём, занятые программой клавиши отпущены, иначе сюда они не дойдут
@@ -487,7 +487,7 @@ function keyField(b, done) {
     if (e.code === "Escape" && !mods.length) return cancel();
     const name = keyName(e.code);
     if (!name) return toast("Эту клавишу назначить нельзя", true);
-    if (!mods.length && /^([a-zа-я0-9]|space|enter|backspace|tab)$/.test(name) && !confirm(`Клавиша «${showKey(name)}» перестанет печатать везде, где действует профиль. Назначить?`)) return cancel();
+    if (!mods.length && /^([a-zа-я0-9]|space|enter|backspace|tab)$/.test(name) && !confirm(`Клавиша «${showKey(name)}» перестанет печатать везде, где действует этот набор. Назначить?`)) return cancel();
     b.key = [...mods, name].join("+");
     stop(true);
   };
@@ -528,7 +528,7 @@ async function hotkeys(main) {
       const arg = b.do === "macro.play" ? h("select", { "aria-label": "Макрос", onchange: (e) => { b.arg = e.target.value; touch(); } }, h("option", { value: "" }, "последний записанный"), m.items.map((x) => h("option", { value: x.id, selected: x.id === b.arg || x.title === b.arg }, x.title)))
         : meta.arg ? h("input", { type: "text", value: b.arg, placeholder: meta.arg, "aria-label": meta.title, oninput: (e) => { b.arg = e.target.value; touch(); } }) : h("span");
       return h("div", { class: "bind" }, keyField(b, () => { touch(); paintRows(); }),
-        h("select", { "aria-label": "Действие", onchange: (e) => { b.do = e.target.value; b.arg = ""; touch(); paintRows(); } }, [...groups].map(([g, list]) => h("optgroup", { label: g }, list.map((a) => h("option", { value: a.name, selected: a.name === b.do }, a.title))))),
+        h("select", { "aria-label": "Действие", class: b.do !== "macro.play" && !meta.arg ? "wide" : null, onchange: (e) => { b.do = e.target.value; b.arg = ""; touch(); paintRows(); } }, [...groups].map(([g, list]) => h("optgroup", { label: g }, list.map((a) => h("option", { value: a.name, selected: a.name === b.do }, a.title))))),
         arg, iconBtn("x", "Убрать", () => { p.keys.splice(i, 1); touch(); paintRows(); }), problem && h("p", { class: "down small" }, `Не работает: ${problem}.`));
     }));
     const paintWhere = () => where.replaceChildren(...p.match.map((rule, i) => h("span", { class: "chip" }, game[rule] || rule.replace(/^title:/, "заголовок: "), iconBtn("x", "Убрать", () => { p.match.splice(i, 1); touch(); paintWhere(); }))));
