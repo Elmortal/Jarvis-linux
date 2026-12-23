@@ -14,6 +14,7 @@ if [ "$(id -u)" = 0 ]; then
     pipewire pipewire-pulse pipewire-alsa wireplumber playerctl brightnessctl mesa noto-fonts ttf-dejavu foot jq $EXTRA >/dev/null
   # Так файл выглядит в FurrOS
   sed -i 's/^NAME=.*/NAME="FurrOS"/; s/^PRETTY_NAME=.*/PRETTY_NAME="FurrOS"/; s/^ID=.*/ID=furros\nID_LIKE=arch/' /usr/lib/os-release
+  ln -sf ../usr/lib/os-release /etc/os-release
   useradd -m tester
   echo 'tester ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/tester
   install -d -m 700 -o tester /run/user/1000
@@ -66,7 +67,9 @@ ok "звук: $(pactl info | grep -E 'Server Name|Default' | tr '\n' ' ')"
 
 sh /src/install.sh --yes
 "$PY" -c 'import sys; print("Python", sys.version.split()[0], sys.base_prefix); assert "jarvis-linux" in sys.base_prefix'
-jarvis doctor
+jarvis doctor | tee /tmp/doctor
+grep -q FurrOS /tmp/doctor
+du -shc "$HOME"/.local/share/jarvis-linux/* "$HOME/.cache" 2>/dev/null | sed 's/^/размер: /'
 jarvis start > /tmp/jarvis.log 2>&1 &
 wait_for 'say "который час" >/dev/null 2>&1'
 
