@@ -1,0 +1,51 @@
+name: Проверка
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.11", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          allow-prereleases: true
+      - run: pip install -e '.[voice,dev]'
+      - run: pytest -q
+      - run: shellcheck install.sh
+      - run: node --check jarvis/web/app.js
+
+  install:
+    # Установщик целиком: системные пакеты, голос, модели и первая команда
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - ubuntu:22.04
+          - ubuntu:latest
+          - debian:12
+          - debian:stable
+          - fedora:latest
+          - archlinux:latest
+          - opensuse/tumbleweed
+          - opensuse/leap:15.6
+          - rockylinux:9
+          - ghcr.io/void-linux/void-glibc-full:latest
+          - alpine:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Установка в ${{ matrix.image }}
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: docker run --rm -v "$PWD:/src:ro" "$IMAGE" sh /src/.github/workflows/install-test.sh
