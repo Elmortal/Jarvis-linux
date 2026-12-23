@@ -149,6 +149,26 @@ button.chip:hover, .chip[aria-pressed="true"] { background: color-mix(in srgb, v
 .field { display: grid; gap: 5px; }
 .field > span { font-weight: 500; font-size: 14px; }
 
+/* макросы, клавиши, буфер */
+.rec > svg { color: var(--bad); animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+.trio { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; align-items: start; }
+.lines { margin: 0; padding: 10px 14px 10px 44px; max-height: 300px; overflow-y: auto; background: var(--card); border-radius: 10px; font-size: 14px; }
+.lines li { padding: 2px 0; overflow-wrap: anywhere; }
+.lines li::marker { color: var(--dim); font-variant-numeric: tabular-nums; }
+.bind { display: grid; grid-template-columns: 136px minmax(0, 1.95fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.bind > .key { white-space: normal; padding: 0 6px; }
+.bind > .wide { grid-column: 2 / 4; }
+.bind > span { display: none; }
+.bind > p { grid-column: 1 / -1; margin-top: -4px; }
+.key { min-height: 38px; padding: 0 14px; border-radius: 9px; border: 1px solid var(--line); border-bottom-width: 3px; background: var(--raise); font-weight: 500; cursor: pointer; white-space: nowrap; }
+.key:hover, .key.wait { border-color: var(--accent); }
+.clip > .grow { border: 0; background: none; padding: 0; text-align: left; cursor: pointer; }
+.clip > .grow span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+.clip > .grow small { color: var(--dim); font-size: 13px; }
+.clip > .grow:hover span { color: var(--accent); }
+.clip .icon[aria-pressed="true"] { color: var(--accent); }
+
 /* каталог */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 2px 18px; }
 .tile { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: 10px; min-width: 0; }
@@ -163,7 +183,7 @@ button.chip:hover, .chip[aria-pressed="true"] { background: color-mix(in srgb, v
 .shots a { color: var(--dim); text-decoration: none; font-size: 13px; }
 
 .model { display: flex; gap: 14px; align-items: center; }
-.model input { accent-color: var(--accent); width: 18px; height: 18px; margin: 0; }
+.model input[type="radio"] { accent-color: var(--accent); width: 18px; height: 18px; margin: 0; }
 .qr { width: 220px; border-radius: 12px; overflow: hidden; background: #fff; }
 .qr svg { display: block; width: 100%; height: auto; }
 code { font: 13px/1.5 ui-monospace, "JetBrains Mono", monospace; background: var(--raise); padding: 2px 7px; border-radius: 6px; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -186,6 +206,10 @@ code { font: 13px/1.5 ui-monospace, "JetBrains Mono", monospace; background: var
   .dialog { padding: 0 14px 12px; }
   .split, .set { grid-template-columns: 1fr; }
   .set > :last-child { justify-self: start; }
+  .bind { grid-template-columns: minmax(0, 1fr) auto; }
+  .bind > .key { grid-column: 1; }
+  .bind > .icon { grid-column: 2; grid-row: 1; }
+  .bind > select, .bind > .wide, .bind > input { grid-column: 1 / -1; }
   .step { grid-template-columns: 20px 1fr auto; }
   .step > :nth-child(3) { grid-column: 2 / -1; grid-row: 2; }
 }

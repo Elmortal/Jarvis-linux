@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import json
-import tempfile
 import time
-from pathlib import Path
 
-from . import Fail, dbus, demo, demo_log, desktop, has, keys, run, wayland, x11
+from . import Fail, dbus, demo, demo_log, desktop, has, keys, kwin, run, wayland, x11
 
 # --- KDE --------------------------------------------------------------------
 
@@ -38,22 +36,9 @@ for (const w of list) {{
     {'w.closeWindow();' if act == 'close' else 'w.minimized = false; if ("activeWindow" in workspace) workspace.activeWindow = w; else workspace.activeClient = w; break;'}
   }}
 }}"""
-    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as fh:
-        fh.write(code)
     name = f"jarvis-{int(time.time() * 1000)}"
-    try:
-        body = dbus.call("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "loadScript", "ss", (fh.name, name))
-        number = body[0]
-        for path in (f"/Scripting/Script{number}", f"/{number}"):  # Plasma 6 и Plasma 5
-            try:
-                dbus.call("org.kde.KWin", path, "org.kde.kwin.Script", "run")
-                break
-            except Fail:
-                continue
-        time.sleep(0.2)
-        dbus.call("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", "s", (name,))
-    finally:
-        Path(fh.name).unlink(missing_ok=True)
+    kwin.load_script(name, code)
+    kwin.unload_script(name)
 
 
 # --- X11 --------------------------------------------------------------------
@@ -268,6 +253,6 @@ def support() -> tuple[bool, str]:
         return True, f"напрямую через {de}"
     if x11():
         return True, "через X11"
-    if wayland() and keys.method() == "uinput":
+    if wayland() and keys.method():
         return True, "горячими клавишами (окружение не даёт программам управлять чужими окнами)"
     return False, "нужен доступ к виртуальной клавиатуре"

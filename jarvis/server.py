@@ -22,7 +22,7 @@ from .actions import ACTIONS
 from .catalog import icon_file
 from .engine import Assistant
 from .nlu import TemplateError, compile_template
-from .system import Fail, run, screen
+from .system import Fail, clipboard, record, run, screen
 
 log = logging.getLogger("jarvis")
 WEB = Path(str(resources.files("jarvis") / "web"))
@@ -120,6 +120,14 @@ class Server:
             ("GET", "/api/shots", self.shots), ("GET", "/api/shots/{name}", self.shot), ("GET", "/api/export", self.export),
             ("POST", "/api/import", self.import_), ("GET", "/api/remote", self.remote), ("POST", "/api/remote/reset", self.remote_reset),
             ("GET", "/api/remote/state", self.remote_state),
+            ("GET", "/api/macros", self.macros), ("POST", "/api/macros/record", self.macro_record), ("POST", "/api/macros/finish", self.macro_finish),
+            ("POST", "/api/macros/stop", self.macro_stop), ("POST", "/api/macros/{id}/play", self.macro_play),
+            ("PATCH", "/api/macros/{id}", self.macro_edit), ("DELETE", "/api/macros/{id}", self.macro_remove),
+            ("GET", "/api/hotkeys", self.hotkeys), ("PUT", "/api/hotkeys", self.hotkeys_save), ("POST", "/api/hotkeys/pause", self.hotkeys_pause),
+            ("POST", "/api/hotkeys/press", self.hotkeys_press),
+            ("GET", "/api/clips", self.clips), ("POST", "/api/clips/clear", self.clips_clear), ("POST", "/api/clips/{id}/copy", self.clip_copy),
+            ("PATCH", "/api/clips/{id}", self.clip_pin), ("DELETE", "/api/clips/{id}", self.clip_remove),
+            ("GET", "/api/outputs", self.outputs), ("POST", "/api/outputs", self.output_set),
         ):
             r.add_route(method, path, handler)
         return app
@@ -259,18 +267,11 @@ class Server:
         return web.json_response({})
 
     async def listen(self, request: web.Request) -> web.Response:
-        if not self.a.voice:
-            raise Fail("Голос выключен: приложение запущено без микрофона")
-        status = self._voice()
-        if not status["stt_ready"]:
-            raise Fail("Сначала скачайте модель распознавания в настройках голоса")
-        if not self.a.settings.get("voice.enabled"):
-            raise Fail("Микрофон выключен в настройках")
-        self.a.voice.listen_once()
+        self.a.listen()
         return web.json_response({})
 
     async def stop(self, request: web.Request) -> web.Response:
-        self.a.stop_everything()
+        await self._bg(self.a.stop_everything)
         return web.json_response({})
 
     async def quit(self, request: web.Request) -> web.Response:
@@ -334,11 +335,12 @@ class Server:
         await self._bg(self.a.update_settings, patch)
         return web.json_response({})
 
+    @staticmethod
+    def _actions() -> list[dict]:
+        return [{"name": x.name, "title": x.title, "group": x.group, "arg": x.arg} for x in ACTIONS.values() if x.editor]
+
     async def scenarios(self, request: web.Request) -> web.Response:
-        actions = [
-            {"name": x.name, "title": x.title, "group": x.group, "arg": x.arg} for x in ACTIONS.values() if x.editor
-        ]
-        return web.json_response({"items": self.a.scenarios, "actions": actions})
+        return web.json_response({"items": self.a.scenarios, "actions": self._actions()})
 
     def _clean_scenario(self, raw: dict) -> dict:
         title = str(raw.get("title") or "").strip()[:80]
@@ -565,7 +567,7 @@ class Server:
         data["ai"]["keys"], data["obs"]["password"] = {}, ""
         data["remote"] = {"enabled": False, "port": data["remote"]["port"]}
         body = {"app": config.APP, "version": 1, "settings": data, "scenarios": self.a.scenarios, "notes": self.a.planner.notes,
-                "planner": [i for i in self.a.planner.items if i["repeat"]]}
+                "macros": self.a.macro.items, "hotkeys": self.a.hotkeys.items, "planner": [i for i in self.a.planner.items if i["repeat"]]}
         return web.Response(
             text=json.dumps(body, ensure_ascii=False, indent=2), content_type="application/json",
             headers={"Content-Disposition": f'attachment; filename="jarvis-{time.strftime("%Y-%m-%d")}.json"'},
@@ -582,11 +584,93 @@ class Server:
         scenarios = [self._clean_scenario(s) for s in data.get("scenarios") or []]
         await self._bg(self.a.update_settings, patch)
         await self._bg(self.a.save_scenarios, scenarios)
+        if data.get("macros"):
+            await self._bg(self.a.macro.merge, data["macros"])
+        if data.get("hotkeys"):
+            await self._bg(self.a.hotkeys.save, data["hotkeys"])
         have = {n["text"] for n in self.a.planner.notes}
         for note in reversed(data.get("notes") or []):
             if str(note["text"]) not in have:
                 self.a.planner.add_note(str(note["text"]))
         return web.json_response({})
+
+    # --- макросы
+
+    async def macros(self, request: web.Request) -> web.Response:
+        ok, detail, fix = (True, "", "") if system.demo() else await self._bg(record.support)
+        return web.json_response({"items": self.a.macro.public(), "status": self.a.macro.status(), "support": {"ok": ok, "detail": detail, "fix": fix}})
+
+    async def macro_record(self, request: web.Request) -> web.Response:
+        data = await request.json()
+        return web.json_response({"text": await self._bg(self.a.macro.record, str(data.get("title") or "").strip()[:80])})
+
+    async def macro_finish(self, request: web.Request) -> web.Response:
+        # Остановили мышью в окне: этот щелчок в макрос не нужен
+        return web.json_response({"text": await self._bg(self.a.macro.finish, True)})
+
+    async def macro_stop(self, request: web.Request) -> web.Response:
+        await self._bg(self.a.macro.stop)
+        return web.json_response({})
+
+    async def macro_play(self, request: web.Request) -> web.Response:
+        mid = self.a.macro.get(request.match_info["id"])["id"]
+        self.loop.run_in_executor(None, self.a.hotkey, "macro.play", mid)
+        return web.json_response({})
+
+    async def macro_edit(self, request: web.Request) -> web.Response:
+        await self._bg(self.a.macro.edit, request.match_info["id"], await request.json())
+        return web.json_response({})
+
+    async def macro_remove(self, request: web.Request) -> web.Response:
+        await self._bg(self.a.macro.remove, request.match_info["id"])
+        return web.json_response({})
+
+    # --- горячие клавиши
+
+    async def hotkeys(self, request: web.Request) -> web.Response:
+        games = [{"title": g.title, "cls": "steam_app_" + g.id[6:]} for g in self.a.catalog.games.values() if g.id.startswith("steam-")]
+        return web.json_response({**self.a.hotkeys.public(), "actions": self._actions(), "games": games})
+
+    async def hotkeys_save(self, request: web.Request) -> web.Response:
+        await self._bg(self.a.hotkeys.save, (await request.json())["profiles"])
+        return web.json_response(self.a.hotkeys.public())
+
+    async def hotkeys_pause(self, request: web.Request) -> web.Response:
+        self.a.hotkeys.pause(bool((await request.json()).get("on")))
+        return web.json_response({})
+
+    async def hotkeys_press(self, request: web.Request) -> web.Response:
+        self.a.hotkeys.press(str((await request.json())["key"]))
+        return web.json_response({})
+
+    # --- история буфера обмена
+
+    async def clips(self, request: web.Request) -> web.Response:
+        c = self.a.clips
+        return web.json_response({"items": [{**i, "text": i["text"][:4000], "size": len(i["text"])} for i in c.items], "note": c.note or await self._bg(clipboard.trouble, c.source)})
+
+    async def clip_copy(self, request: web.Request) -> web.Response:
+        await self._bg(clipboard.write, self.a.clips.get(request.match_info["id"])["text"])
+        return web.json_response({})
+
+    async def clip_pin(self, request: web.Request) -> web.Response:
+        await self._bg(self.a.clips.pin, request.match_info["id"], bool((await request.json())["pin"]))
+        return web.json_response({})
+
+    async def clip_remove(self, request: web.Request) -> web.Response:
+        await self._bg(self.a.clips.remove, request.match_info["id"])
+        return web.json_response({})
+
+    async def clips_clear(self, request: web.Request) -> web.Response:
+        return web.json_response({"count": await self._bg(self.a.clips.clear)})
+
+    # --- куда идёт звук
+
+    async def outputs(self, request: web.Request) -> web.Response:
+        return web.json_response({"items": await self._bg(self.a.outputs.list)})
+
+    async def output_set(self, request: web.Request) -> web.Response:
+        return web.json_response({"text": await self._bg(self.a.outputs.switch, str((await request.json())["id"]))})
 
     # --- телефон
 
@@ -618,5 +702,5 @@ class Server:
 
 
 _OPTIONAL_ARG = {
-    "volume.up", "volume.down", "brightness.up", "brightness.down", "click", "info.rate", "scroll",
+    "macro.play", "sound.output", "clipboard.paste", "volume.up", "volume.down", "brightness.up", "brightness.down", "click", "info.rate", "scroll",
 }

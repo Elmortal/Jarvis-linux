@@ -25,7 +25,7 @@ def session() -> str:
 
 
 def report(settings: Settings) -> list[dict]:
-    from .system import keys, sound, windows
+    from .system import dbus, keys, record, sound, windows
 
     out = []
     try:
@@ -50,7 +50,7 @@ def report(settings: Settings) -> list[dict]:
         out.append(_check("Громкость", False, str(exc), install_hint("wpctl")))
     method = keys.method()
     out.append(_check(
-        "Нажатие клавиш и печать", bool(method), {"uinput": "через /dev/uinput", "xtest": "через XTEST"}.get(method, "нет доступа к /dev/uinput"),
+        "Нажатие клавиш и печать", bool(method), {"kwin": "через KWin", "uinput": "через /dev/uinput", "xtest": "через XTEST"}.get(method, "нет доступа к /dev/uinput"),
         "jarvis setup-keys",
     ))
     ok, detail = windows.support()
@@ -59,8 +59,13 @@ def report(settings: Settings) -> list[dict]:
         problem = window.qt_problem()
         out.append(_check("Своё окно", not problem, problem or "открывается", "Запустите install.sh ещё раз, без ключа --no-window; пока интерфейс открывается в браузере",
                           need=window.qt_installed()))
+    ok, detail, fix = record.support()
+    out.append(_check("Запись макросов", ok, detail, fix, need=False))
+    own = desktop() == "kde" or x11()
+    out.append(_check("Горячие клавиши", own, "назначаются в самой программе" if own else "только через настройки окружения",
+                      "Назначьте команду из раздела «Клавиши» в настройках клавиш окружения", need=False))
     clip = ("wl-copy",) if wayland() else ("xclip", "xsel")
-    tool = next((t for t in clip if has(t)), "")
+    tool = next((t for t in clip if has(t)), "") or ("Klipper" if dbus.available("org.kde.klipper") else "")
     out.append(_check("Буфер обмена", bool(tool), tool or "нет программы", install_hint(clip[0]), need=False))
     out.append(_check("Открытие ссылок", has("xdg-open"), "xdg-open" if has("xdg-open") else "нет xdg-open", install_hint("xdg-open")))
     out.append(_check("Wi-Fi", has("nmcli") or has("rfkill"), "nmcli" if has("nmcli") else "rfkill" if has("rfkill") else "не найден NetworkManager",

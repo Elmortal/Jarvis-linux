@@ -6,7 +6,7 @@ HERE=$(readlink -f "$0")
 
 if [ "$(id -u)" = 0 ]; then
   case $1 in
-    kde) EXTRA="kwin spectacle" ;;
+    kde) EXTRA="kwin spectacle plasma-workspace" ;;
     sway) EXTRA="sway grim wtype hyprland" ;;
   esac
   # shellcheck disable=SC2086
@@ -21,6 +21,8 @@ if [ "$(id -u)" = 0 ]; then
   exec sudo -H -u tester env XDG_RUNTIME_DIR=/run/user/1000 LANG=C.UTF-8 XDG_SESSION_TYPE=wayland dbus-run-session bash "$HERE" "$1"
 fi
 
+# shellcheck disable=SC2046
+trap 'kill $(jobs -p) 2>/dev/null' EXIT
 ok() { echo "✓ $*"; }
 say() { jarvis "do" "$1"; }
 wait_for() {
@@ -36,9 +38,12 @@ if [ "$1" = kde ]; then
   export XDG_CURRENT_DESKTOP=KDE WAYLAND_DISPLAY=wayland-5
   mkdir -p ~/.config
   printf '[Desktops]\nNumber=3\nRows=1\n' > ~/.config/kwinrc
+  printf '[Layout]\nUse=true\nLayoutList=us,ru\n' > ~/.config/kxkbrc
   # Видеокарты нет, рисует процессор через /dev/udmabuf: без отрисовки программы не подтверждают новый размер окна
   [ -w /dev/udmabuf ] || { echo "✗ нет /dev/udmabuf, KWin не сможет рисовать"; ls -l /dev/udmabuf /dev/dri || true; exit 1; }
-  kwin_wayland --virtual --width 1280 --height 800 --no-lockscreen --socket "$WAYLAND_DISPLAY" >/tmp/session.log 2>&1 &
+  # Журнал нажатий нужен, чтобы по сбою было видно, какую клавишу получил KWin
+  QT_FORCE_STDERR_LOGGING=1 QT_LOGGING_RULES="kf.globalaccel.kglobalacceld.debug=true" \
+    kwin_wayland --virtual --width 1280 --height 800 --no-lockscreen --socket "$WAYLAND_DISPLAY" >/tmp/session.log 2>&1 &
 else
   export XDG_CURRENT_DESKTOP=sway WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 WAYLAND_DISPLAY=wayland-1
   sway -c /dev/null >/tmp/session.log 2>&1 &
@@ -135,6 +140,28 @@ PY
   say "первый рабочий стол"
   # shellcheck disable=SC2016
   wait_for '[ "$(kwin desktop)" = "$WAS" ]' 10
+
+  # Макросы, клавиши, буфер обмена и выбор устройства звука
+  # Klipper живёт внутри панели Plasma, здесь его загружает отдельная программа
+  printf 'import QtQml\nimport org.kde.plasma.private.clipboard\nQtObject { property var it: KlipperInterface {} }\n' > /tmp/klipper.qml
+  /usr/bin/python3 - > /tmp/klipper.log 2>&1 <<'PY' &
+from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtWidgets import QApplication
+app = QApplication(["klipper"])
+app.setQuitOnLastWindowClosed(False)
+app.setQuitLockEnabled(False)  # иначе программа закроется, когда Klipper закончит первую же фоновую запись
+engine = QQmlApplicationEngine("/tmp/klipper.qml")
+print("код завершения:", app.exec(), flush=True)
+PY
+  wait_for 'busctl --user list | grep -q org.kde.klipper' 40
+  foot sh -c 'read -r x; echo "$x" > /tmp/typed; read -r x; echo "$x" > /tmp/played; sleep 1' &
+  sleep 3
+  say "напечатай Привет, мир!"
+  say "нажми энтер"
+  wait_for 'grep -qi "привет, мир" /tmp/typed 2>/dev/null' 10
+  ok "напечатано: $(cat /tmp/typed)"
+  "$PY" "$(dirname "$HERE")/features-test.py" kde
+  sleep 2
 else
   say "на весь экран"
   wait_for 'swaymsg -t get_tree | jq -e ".. | objects | select(.app_id==\"foot\" and .fullscreen_mode==1)" >/dev/null' 10

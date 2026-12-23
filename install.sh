@@ -378,8 +378,8 @@ if [ -n "$MODELS" ]; then
   "$VENV/bin/jarvis" models install || note "Не получилось. Приложение предложит скачать их при первом запуске."
 fi
 
-# В X11 клавиши нажимаются и без этого
-if [ ! -w /dev/uinput ] && [ -n "$SYSTEM" ] && { [ -n "${WAYLAND_DISPLAY:-}" ] || [ "${XDG_SESSION_TYPE:-}" = wayland ] || [ -z "${DISPLAY:-}" ]; }; then
+# В X11 и в свежей Plasma клавиши нажимаются и без этого
+if [ ! -w /dev/uinput ] && [ -n "$SYSTEM" ] && [ -z "$("$VENV/bin/python" -c 'from jarvis.system import keys; print(keys.method())' 2>/dev/null)" ] && { [ -n "${WAYLAND_DISPLAY:-}" ] || [ "${XDG_SESSION_TYPE:-}" = wayland ] || [ -z "${DISPLAY:-}" ]; }; then
   say "Чтобы Jarvis мог печатать текст и нажимать клавиши, ему нужен доступ к виртуальной клавиатуре."
   note "Доступ получат все ваши программы, не только Jarvis. Без него работает всё, кроме печати и части управления окнами."
   if ask "Разрешить?"; then "$VENV/bin/jarvis" setup-keys || true; else note "Позже: jarvis setup-keys"; fi

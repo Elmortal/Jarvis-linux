@@ -185,6 +185,16 @@ def _mic_on(a, arg):
     sound.mute("off", "source")
 
 
+@action("sound.output", "Направить звук", "Звук", "наушники, колонки или название; пусто — следующее")
+def _output(a: Assistant, arg):
+    return a.outputs.switch(arg)
+
+
+@action("sound.outputs", "Назвать устройства звука", "Звук", editor=False)
+def _outputs(a: Assistant, arg):
+    return a.outputs.tell()
+
+
 @action("sound", "Проиграть звуковой файл", "Звук", "путь к wav, mp3 или ogg")
 def _sound(a, arg):
     sound.play_file(str(Path(arg).expanduser()))
@@ -275,6 +285,67 @@ def _copy(a, arg):
 @action("clipboard.say", "Прочитать буфер обмена вслух", "Клавиатура")
 def _clip(a, arg):
     return clipboard.read().strip()[:600] or "Буфер обмена пуст"
+
+
+@action("clipboard.paste", "Вставить из истории буфера", "Клавиатура", "номер: 1 — последнее, 2 — предыдущее")
+def _paste(a: Assistant, arg):
+    n = _int(arg, 1)
+    text = a.clips.nth(n)
+    if n > 1:
+        clipboard.write(text)
+        time.sleep(0 if demo() else 0.15)
+    keys.press("ctrl+v")
+
+
+@action("clipboard.history", "Открыть историю буфера", "Клавиатура")
+def _clip_page(a: Assistant, arg):
+    a.open_page("clips")
+
+
+@action("page", "Открыть раздел программы", "Разговор", "macros, keys, clips, plans…", editor=False)
+def _page(a: Assistant, arg):
+    a.open_page(arg)
+
+
+@action("clipboard.clear", "Очистить историю буфера", "Клавиатура")
+def _clip_clear(a: Assistant, arg):
+    a.clips.clear()
+    return "История буфера очищена" + (", закреплённое осталось" if a.clips.items else "")
+
+
+# --- макросы ----------------------------------------------------------------
+
+
+@action("macro.play", "Выполнить макрос", "Макросы и клавиши", "название; пусто — последний")
+def _macro(a: Assistant, arg):
+    return a.macro.play(arg)
+
+
+@action("macro.record", "Начать или закончить запись макроса", "Макросы и клавиши", editor=True)
+def _macro_toggle(a: Assistant, arg):
+    return a.macro.finish() if a.macro.state != "idle" else a.macro.record()
+
+
+@action("macro.start", "Записать макрос", "Макросы и клавиши", "название", editor=False)
+def _macro_start(a: Assistant, arg):
+    return a.macro.record(arg)
+
+
+@action("macro.finish", "Закончить запись макроса", "Макросы и клавиши", editor=False)
+def _macro_finish(a: Assistant, arg):
+    return a.macro.finish()
+
+
+@action("macro.stop", "Остановить макрос", "Макросы и клавиши")
+def _macro_stop(a: Assistant, arg):
+    if not a.macro.stop():
+        return "Ни один макрос не выполняется"
+
+
+@action("macro.list", "Назвать макросы", "Макросы и клавиши", editor=False)
+def _macro_list(a: Assistant, arg):
+    names = [m["title"] for m in a.macro.items]
+    return "Макросы: " + ", ".join(names) if names else "Макросов пока нет. Скажите «запиши макрос»"
 
 
 # --- система ----------------------------------------------------------------
@@ -659,6 +730,11 @@ def _dice(a, arg):
     low, _, high = arg.partition("|")
     lo, hi = sorted((_int(low, 1), _int(high, 6)))
     return str(random.randint(lo, hi))
+
+
+@action("listen", "Слушать команду без имени", "Разговор")
+def _listen(a: Assistant, arg):
+    a.listen()
 
 
 @action("listen.stop", "Перестать слушать", "Разговор", editor=False)

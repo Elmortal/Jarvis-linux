@@ -25,7 +25,11 @@ from . import config, info
 from .actions import ACTIONS, human_time, resolve_expr
 from .ai import AI, speakable
 from .catalog import Catalog, Item
+from .clips import Clips
+from .hotkeys import Hotkeys
+from .macros import Macros
 from .nlu import Match, Matcher, Phrase, TemplateError, compile_template, like_wake, name_score, split_wake
+from .outputs import Outputs
 from .planner import Planner
 from .system import Fail, power
 
@@ -33,6 +37,8 @@ log = logging.getLogger("jarvis")
 
 YES = {"да", "ага", "подтверждаю", "давай", "конечно", "выполняй", "угу", "точно", "делай", "yes", "ок", "окей"}
 NO = {"нет", "отмена", "не", "отставить", "стоп", "неа", "отмени", "no"}
+SPOKEN = ("Сведения", "Разговор", "Файлы", "Время", "Заметки")  # ради ответа этих действий команду и дают
+AT_ONCE = ("Макросы и клавиши", "Клавиатура", "Звук", "Музыка и видео", "Окна")
 _SLOT = re.compile(r"\{([a-z]+)(?:\|([^}]*))?\}")
 
 
@@ -61,7 +67,7 @@ class Command:
 _EXAMPLES = {
     "n": "30", "ord": "второй", "duration": "10 минут", "time": "завтра в 9", "wake": "завтра в 7", "text": "…", "app": "файрфокс", "game": "доту",
     "site": "ютуб", "folder": "загрузки", "target": "ютуб", "city": "Москве", "currency": "доллара", "contact": "Пете",
-    "expr": "15 умножить на 4", "word": "…",
+    "expr": "15 умножить на 4", "word": "…", "macro": "вход в игру", "sound": "наушники", "ears": "наушники",
 }
 
 
@@ -101,6 +107,10 @@ class Assistant:
         self.planner.on_change = lambda: self.emit("planner", {})
         saved = config.read_json(self.config_dir / "scenarios.json", None)
         self.scenarios: list[dict] = saved if isinstance(saved, list) else default_scenarios()
+        self.macro = Macros(self, self.config_dir / "macros.json")
+        self.clips = Clips(self, self.data_dir / "clipboard.json")
+        self.hotkeys = Hotkeys(self, self.config_dir / "hotkeys.json", ACTIONS)
+        self.outputs = Outputs(self)
         self.voice = None  # подключается отдельно: без микрофона всё остальное работает
         self.commands: dict[str, Command] = {}
         self.problems: list[str] = []
@@ -111,6 +121,7 @@ class Assistant:
         self.log: deque[dict] = deque(maxlen=300)
         self.stats: dict[str, int] = config.read_json(self.data_dir / "stats.json", {})
         self.listeners: list[Callable[[str, dict], None]] = []
+        self.on_show: Callable[[], None] = lambda: None  # поднять окно программы
         self._pending: tuple[list[Match], float] | None = None
         self._busy = threading.RLock()
         self._depth = 0
@@ -143,6 +154,7 @@ class Assistant:
         matcher = Matcher({
             **{slot: self.catalog.resolver(*k) for slot, k in kinds.items()},
             "contact": self._resolve_contact, "expr": resolve_expr, "currency": _resolve_currency,
+            "macro": self.macro.resolve, "sound": self.outputs.resolve, "ears": self.outputs.resolve_known,
         })
         macros = dict(self.builtin["macros"])
         table: dict[str, Command] = {}
@@ -213,6 +225,9 @@ class Assistant:
             self.reload()
             if "app_aliases" in patch:
                 self.catalog.scan()
+        if "clipboard" in patch:
+            self.clips.start()
+            self.clips.save()  # «помнить после перезапуска» могли выключить: файл надо очистить
         self.emit("settings", {})
 
     def wake_words(self) -> list[str]:
@@ -273,7 +288,7 @@ class Assistant:
         if source == "follow" and not matches and not self._pending and not self.ai.enabled:
             return ""  # без имени и не команда: скорее всего, говорят не с нами
         self.message("user", text, source=source)
-        if any(m.command.id == "cancel" for m in matches):
+        if any(m.command.id == "cancel" or m.command.id == "macro.stop" and self.macro.playing for m in matches):
             self._pending = None
             self.stop_everything()
             return ""
@@ -323,6 +338,8 @@ class Assistant:
 
     def execute(self, command: Command, slots: dict | None = None) -> None:
         slots = slots or {}
+        if command.id == "obs.record_stop" and self.macro.state != "idle":
+            command = self.commands["macro.finish"]  # «останови запись» — о том, что записывается сейчас
         self.stats[command.id] = self.stats.get(command.id, 0) + 1
         try:
             config.write_json(self.data_dir / "stats.json", self.stats)
@@ -344,7 +361,7 @@ class Assistant:
                     continue
                 raise
             if result and not (command.own and name not in ("say", "ai.ask", "shell.say") and not name.startswith("info.")):
-                self.say(result, brief=ACTIONS[name].group not in ("Сведения", "Разговор", "Файлы", "Время", "Заметки"))
+                self.say(result, brief=ACTIONS[name].group not in SPOKEN)
                 spoken = True
         if command.early or spoken:
             return
@@ -357,6 +374,45 @@ class Assistant:
         if name not in ACTIONS:
             raise Fail(f"Нет действия «{name}»")
         return ACTIONS[name].fn(self, arg.strip())
+
+    def hotkey(self, name: str, arg: str) -> None:
+        """Действие по горячей клавише. Клавиши, макросы и звук не ждут, пока договорит ИИ или закончится сценарий."""
+        self._local.quiet = True  # «Готово» после каждого нажатия только мешает
+        try:
+            if name == "macro.play" and self.macro.playing and self.macro.playing == self.macro.get(arg)["id"]:
+                self.macro.stop()  # та же клавиша запускает и останавливает
+            elif name in ("cancel", "listen", "page") or ACTIONS[name].group in AT_ONCE:
+                self._result(name, self.run_action(name, arg))
+            else:
+                with self._busy:
+                    self.cancelled.clear()
+                    self._result(name, self.run_action(name, arg))
+        except Fail as exc:
+            self.say(str(exc), error=True)
+        except Exception:
+            log.exception("сбой по горячей клавише: %s %s", name, arg)
+            self.say("Внутренняя ошибка. Подробности — в журнале", error=True)
+        finally:
+            self._local.quiet = False
+
+    def _result(self, name: str, text: str | None) -> None:
+        if text:
+            self.say(text, brief=ACTIONS[name].group not in SPOKEN)
+
+    def open_page(self, page: str) -> None:
+        """Показывает раздел в окне программы."""
+        self.on_show()
+        self.emit("page", {"page": page})
+
+    def listen(self) -> None:
+        """Слушать одну фразу без имени: кнопка, клавиша или «jarvis listen»."""
+        if not self.voice:
+            raise Fail("Голос выключен: приложение запущено без микрофона")
+        if not self.voice.status()["stt_ready"]:
+            raise Fail("Сначала скачайте модель распознавания в настройках голоса")
+        if not self.settings.get("voice.enabled"):
+            raise Fail("Микрофон выключен в настройках")
+        self.voice.listen_once()
 
     def run_phrase(self, text: str) -> None:
         """Команда из другой команды, расписания или ответа ИИ."""
@@ -434,6 +490,8 @@ class Assistant:
         answers = getattr(self._local, "answers", None)
         if answers is not None:
             answers.append(text)
+        if brief and not error and getattr(self._local, "quiet", False):
+            return
         mode = self.settings.get("assistant.replies")
         if confirm or mode == "all" or (mode == "answers" and not brief):
             self._speak(speakable(text))
@@ -446,6 +504,7 @@ class Assistant:
 
     def stop_everything(self) -> None:
         self.cancelled.set()
+        self.macro.stop()
         self.ai.stop()
         if self.voice:
             self.voice.silence()
@@ -482,9 +541,14 @@ class Assistant:
     def start(self) -> None:
         self.catalog.scan()
         self.planner.start()
+        self.hotkeys.start()
+        self.clips.start()
 
     def close(self) -> None:
         self.stop_everything()
+        self.hotkeys.close()
+        self.macro.close()
+        self.clips.close()
         self.planner.close()
         if self.voice:
             self.voice.close()

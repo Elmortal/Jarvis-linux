@@ -11,6 +11,7 @@ permissions:
 jobs:
   tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -29,6 +30,7 @@ jobs:
   install:
     # Установщик целиком: системные пакеты, голос, модели и первая команда
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -61,6 +63,7 @@ jobs:
   speech:
     # Все голоса и обе модели распознавания: сколько команд понято
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -79,6 +82,7 @@ jobs:
   desktop:
     # Полная установка с окном и настоящий сеанс X11
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - run: sudo apt-get update -q && sudo apt-get install -yq xvfb openbox xterm wmctrl x11-utils xclip scrot desktop-file-utils  # библиотеки Qt ставит сам установщик
@@ -93,6 +97,7 @@ jobs:
   wayland:
     # Arch с пакетами как в FurrOS: настоящий сеанс Wayland, звук и команда голосом
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -103,8 +108,13 @@ jobs:
           set -o pipefail
           sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0
           sudo modprobe udmabuf || true
-          [ ! -e /dev/udmabuf ] || { sudo chmod 666 /dev/udmabuf; dev="--device /dev/udmabuf"; }
-          docker run --rm ${dev:-} --cap-add SYS_NICE --shm-size=1g --security-opt seccomp=unconfined --security-opt apparmor=unconfined -v "$PWD:/src:ro" archlinux:latest bash /src/.github/workflows/wayland-test.sh ${{ matrix.desktop }} 2>&1 | tee log
+          dev=()
+          [ ! -e /dev/udmabuf ] || { sudo chmod 666 /dev/udmabuf; dev+=(--device /dev/udmabuf); }
+          if [ ${{ matrix.desktop }} = kde ]; then  # чужая клавиатура, с которой запишется макрос
+            sudo modprobe uinput || { sudo apt-get install -yq "linux-modules-extra-$(uname -r)" >/dev/null && sudo modprobe uinput; } || true
+            [ ! -e /dev/uinput ] || { sudo chmod 666 /dev/uinput; dev+=(--device /dev/uinput -v /dev/input:/dev/input --device-cgroup-rule 'c 13:* rmw'); }
+          fi
+          docker run --rm "${dev[@]}" --cap-add SYS_NICE --shm-size=1g --security-opt seccomp=unconfined --security-opt apparmor=unconfined -v "$PWD:/src:ro" archlinux:latest bash /src/.github/workflows/wayland-test.sh ${{ matrix.desktop }} 2>&1 | tee log
       - if: always()
         run: |
           text=$(tr '\r' '\n' < log | grep -v '━\|^[a-z0-9-]*: [0-9]*%$' | grep . | tail -n 55 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')

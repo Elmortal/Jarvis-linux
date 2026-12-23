@@ -77,6 +77,8 @@ DEFAULTS: dict[str, Any] = {
         "confirm_power": True,
     },
     "appearance": {"theme": "dark", "accent": "#e8b04a", "background": "", "background_dim": 0.6},
+    "clipboard": {"enabled": True, "keep": False, "limit": 100},  # keep — помнить историю после перезапуска
+    "sound": {"names": {}},  # {"id устройства": "как его называют"}
     "remote": {"enabled": False, "port": 8765, "token": ""},
     "obs": {"host": "127.0.0.1", "port": 4455, "password": ""},
     "contacts": [],  # [{"name": "Петя", "telegram": "username или +7…"}]
@@ -92,7 +94,7 @@ def merge(base: dict, patch: dict) -> dict:
     """Рекурсивно накладывает patch на base (списки заменяются целиком)."""
     for key, value in patch.items():
         # Словари с произвольными ключами заменяем целиком, иначе из них нельзя удалять.
-        if isinstance(value, dict) and isinstance(base.get(key), dict) and key not in ("app_aliases", "extra_phrases", "roles"):
+        if isinstance(value, dict) and isinstance(base.get(key), dict) and key not in ("app_aliases", "extra_phrases", "roles", "names"):
             merge(base[key], value)
         else:
             base[key] = value

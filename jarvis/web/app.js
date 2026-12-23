@@ -82,6 +82,14 @@ const fmt = {
     const day = days === 0 ? "сегодня" : days === 1 ? "завтра" : d.toLocaleDateString("ru", { day: "numeric", month: "long" });
     return `${day} в ${fmt.time(d)}`;
   },
+  num: (n) => String(n).replace(".", ","),
+  ago(ts) {
+    const min = Math.floor((Date.now() / 1000 - ts) / 60);
+    if (min < 1) return "только что";
+    if (min < 60) return `${min} мин назад`;
+    const d = new Date(ts * 1000);
+    return d.toDateString() === new Date().toDateString() ? `в ${fmt.time(d)}` : `${d.toLocaleDateString("ru", { day: "numeric", month: "long" })} в ${fmt.time(d)}`;
+  },
   size: (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1).replace(".", ",")} ГБ` : `${Math.max(1, Math.round(n / 1e6))} МБ`),
 };
 
@@ -89,6 +97,7 @@ const fmt = {
 
 const PAGES = [
   ["talk", "Разговор", "message-circle"], ["commands", "Команды", "terminal"], ["scenarios", "Сценарии", "workflow"],
+  ["macros", "Макросы", "mouse-pointer-click"], ["keys", "Клавиши", "keyboard"], ["clips", "Буфер", "clipboard-list"],
   ["plans", "Расписание", "calendar-clock"], ["apps", "Программы", "layout-grid"], ["phone", "Телефон", "smartphone"],
   ["settings", "Настройки", "settings"], ["check", "Проверка", "stethoscope"],
 ];
@@ -122,7 +131,7 @@ function route() {
   const [id] = (location.hash.slice(1) || "talk").split("/");
   view = null;
   nav();
-  const page = { talk, commands, scenarios, plans, apps, phone, settings, check, setup }[id] || talk;
+  const page = { talk, commands, scenarios, macros, keys: hotkeys, clips, plans, apps, phone, settings, check, setup }[id] || talk;
   // Каждая страница рисует в своём блоке: опоздавшая не попадёт на экран
   const main = h("div", { class: "view" });
   $("#main").scrollTop = 0;
@@ -381,6 +390,208 @@ async function scenarios(main) {
   paint();
 }
 
+// --- макросы
+
+const plural = (n, one, few, many) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? few : many}`;
+const SPEED = { 0.5: "вдвое медленнее", 1: "как записано", 1.5: "в 1,5 раза быстрее", 2: "вдвое быстрее", 4: "в 4 раза быстрее", 0: "без пауз" };
+
+async function macros(main) {
+  let d = await api("macros"), current = d.items.at(-1)?.id, timer;
+  const bar = h("div"), pick = h("div", { class: "pick" }), editor = h("div");
+  const title = h("input", { type: "text", placeholder: "название, необязательно", "aria-label": "Название нового макроса", maxlength: 80 });
+  main.append(pageOf("Макросы", "Запишите клавиши и мышь один раз, потом повторяйте голосом или одной клавишей.", null, bar, h("div", { class: "split", style: "margin-top:26px" }, pick, editor)));
+
+  const paintBar = () => {
+    clearInterval(timer);
+    const { state, since } = d.status;
+    if (!d.support.ok) return bar.replaceChildren(h("div", { class: "note" }, `Запись не работает: ${d.support.detail}. `, d.support.fix && h("code", {}, d.support.fix)));
+    if (state === "idle") {
+      return bar.replaceChildren(h("div", { class: "card row" }, h("div", { style: "flex:1;min-width:180px" }, title),
+        btn("Записать", run(async () => { await post("macros/record", { title: title.value.trim() }); title.value = ""; }), { cls: "main", name: "circle-dot" }),
+        h("p", { class: "dim small", style: "flex-basis:100%" }, "В макрос попадает всё, что вы нажимаете, поэтому не вводите пароли во время записи.", d.support.detail.startsWith("с паролем") && " Перед записью система спросит пароль администратора: иначе программам не видно чужих клавиш.")));
+    }
+    const clock = h("b", { class: "num" });
+    const tick = () => { const s = Math.max(0, Math.floor(Date.now() / 1000 - since)); clock.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+    if (state === "recording") { tick(); timer = setInterval(tick, 500); }
+    bar.replaceChildren(h("div", { class: "card row rec" }, icon("circle-dot"),
+      h("div", { style: "flex:1;min-width:180px" }, state === "asking" ? "Жду доступа к клавиатуре…" : ["Идёт запись, ", clock], h("div", { class: "dim small" }, "Закончить можно и голосом: «стоп запись».")),
+      btn(state === "asking" ? "Отменить" : "Остановить", run(async () => { await post("macros/finish"); }), { cls: "main", name: "square" })));
+  };
+
+  const paint = () => {
+    pick.replaceChildren(...d.items.slice().reverse().map((m) => h("button", { type: "button", "aria-current": current === m.id ? "true" : null, onclick: () => { current = m.id; paint(); } },
+      m.title, h("small", {}, d.status.playing === m.id ? "выполняется" : `${plural(m.count, "действие", "действия", "действий")}, ${fmt.num(m.seconds)} с`))));
+    const m = d.items.find((x) => x.id === current) || d.items.at(-1);
+    editor.replaceChildren(m ? form(m) : h("p", { class: "empty" }, "Макросов пока нет. Нажмите «Записать» или скажите «запиши макрос вход в игру»."));
+  };
+
+  const form = (m) => {
+    const put = (patch) => run(async () => { await api(`macros/${m.id}`, { method: "PATCH", body: patch }); await load(); })();
+    const number = (key, props) => h("input", { type: "number", value: m[key], ...props, onchange: (e) => put({ [key]: +e.target.value }) });
+    const playing = d.status.playing === m.id;
+    return h("div", { class: "stack", style: "gap:18px" },
+      h("label", { class: "field" }, h("span", {}, "Название"), h("input", { type: "text", value: m.title, maxlength: 80, onchange: (e) => e.target.value.trim() && put({ title: e.target.value }) }),
+        h("span", { class: "dim small", style: "font-weight:400" }, `Голосом: «выполни макрос ${m.title.toLowerCase()}».`)),
+      h("div", { class: "trio" },
+        h("label", { class: "field" }, h("span", {}, "Скорость"), h("select", { onchange: (e) => put({ speed: +e.target.value }) }, Object.entries({ ...SPEED, ...(m.speed in SPEED ? {} : { [m.speed]: `×${m.speed}` }) }).sort((a, b) => (+a[0] || 99) - (+b[0] || 99)).map(([v, t]) => h("option", { value: v, selected: +v === m.speed }, t)))),
+        h("label", { class: "field" }, h("span", {}, "Повторить, раз"), number("repeat", { min: 0, max: 100000 }), h("span", { class: "dim small", style: "font-weight:400" }, "0 — пока не остановите")),
+        h("label", { class: "field" }, h("span", {}, "Пауза между, с"), number("gap", { min: 0, max: 3600, step: 0.1 }))),
+      h("div", { class: "row" },
+        playing ? btn("Остановить", run(() => post("macros/stop")), { cls: "main", name: "square" }) : btn("Выполнить через 3 с", run(async () => {
+          toast("Переключитесь в нужное окно"); await new Promise((r) => setTimeout(r, 3000)); await post(`macros/${m.id}/play`);
+        }), { cls: "main", name: "play" }),
+        h("a", { class: "btn", href: `#keys/${m.id}` }, icon("keyboard"), "Назначить клавишу"),
+        btn("Удалить", run(async () => { if (confirm(`Удалить макрос «${m.title}»?`)) await api(`macros/${m.id}`, { method: "DELETE" }); }), { name: "trash-2", cls: "bad" })),
+      m.clicks && !m.places && h("p", { class: "note", style: "margin:0" }, "Где стоял указатель, записать не удалось: щелчки сработают там, где он окажется."),
+      h("div", { class: "field" }, h("span", {}, "Что записано"), h("ol", { class: "lines" }, m.lines.map((l) => h("li", {}, l))), m.count > m.lines.length && h("p", { class: "dim small" }, `и ещё ${m.count - m.lines.length}`)));
+  };
+
+  const load = async () => { d = await api("macros"); paintBar(); if (!editor.contains(document.activeElement) || document.activeElement.tagName === "BUTTON") paint(); };
+  paintBar(); paint();
+  return {
+    on(kind, x) {
+      if (kind === "macro") current = x.id;
+      if (kind === "macro" || kind === "macros") load().catch(fail);
+    },
+    leave: () => clearInterval(timer),
+  };
+}
+
+// --- горячие клавиши
+
+const CODES = {
+  Escape: "esc", Tab: "tab", Backspace: "backspace", Enter: "enter", Space: "space", CapsLock: "capslock", Insert: "insert", Delete: "delete", Home: "home", End: "end",
+  PageUp: "pageup", PageDown: "pagedown", ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Minus: "minus", Equal: "equal", BracketLeft: "[", BracketRight: "]",
+  Backslash: "\\", Semicolon: ";", Quote: "'", Backquote: "`", Comma: ",", Period: ".", Slash: "/", IntlBackslash: "<", ContextMenu: "menu", Pause: "pause", ScrollLock: "scrolllock",
+  NumLock: "numlock", PrintScreen: "print", NumpadDecimal: "num.", NumpadDivide: "num/", NumpadMultiply: "num*", NumpadSubtract: "numminus", NumpadAdd: "numplus", NumpadEnter: "numenter",
+  AudioVolumeMute: "mute", AudioVolumeDown: "volumedown", AudioVolumeUp: "volumeup", MediaPlayPause: "playpause", MediaTrackNext: "next", MediaTrackPrevious: "prev",
+};
+const keyName = (code) => CODES[code] || (/^Key[A-Z]$/.test(code) ? code[3].toLowerCase() : /^Digit\d$/.test(code) ? code[5] : /^F\d+$/.test(code) ? code.toLowerCase() : /^Numpad\d$/.test(code) ? `num${code[6]}` : "");
+const LABEL = {
+  esc: "Esc", enter: "Enter", space: "Пробел", up: "↑", down: "↓", left: "←", right: "→", pageup: "Page Up", pagedown: "Page Down", minus: "−", equal: "=", numminus: "Num −", numplus: "Num +",
+  numenter: "Num Enter", playpause: "Пауза музыки", next: "Следующий трек", prev: "Предыдущий трек", mute: "Без звука", volumeup: "Громче", volumedown: "Тише", print: "Print Screen",
+};
+let superName = "Super";
+const showKey = (k) => k.split("+").sort((a, b) => (b === "super") - (a === "super")).map((p) => (p === "super" ? superName : LABEL[p] || (/^num[\d./*]$/.test(p) ? `Num ${p[3]}` : p[0].toUpperCase() + p.slice(1)))).join(" + ");
+
+function keyField(b, done) {
+  // Сочетание задают нажатием. Пока ждём, занятые программой клавиши отпущены, иначе сюда они не дойдут
+  const el = h("button", { type: "button", class: "key", title: "Нажмите, чтобы изменить" });
+  const show = () => { el.classList.remove("wait"); el.textContent = b.key ? showKey(b.key) : "Выбрать"; };
+  const stop = (set) => { removeEventListener("keydown", down, true); el.removeEventListener("blur", cancel); post("hotkeys/pause", { on: false }).catch(() => {}); show(); if (set) done(); };
+  const cancel = () => stop(false);
+  const down = (e) => {
+    e.preventDefault(); e.stopPropagation();
+    if (/^(Control|Shift|Alt|Meta|OS)(Left|Right)?$/.test(e.code)) return;
+    const mods = [e.ctrlKey && "ctrl", e.altKey && "alt", e.shiftKey && "shift", e.metaKey && "super"].filter(Boolean);
+    if (e.code === "Escape" && !mods.length) return cancel();
+    const name = keyName(e.code);
+    if (!name) return toast("Эту клавишу назначить нельзя", true);
+    if (!mods.length && /^([a-zа-я0-9]|space|enter|backspace|tab)$/.test(name) && !confirm(`Клавиша «${showKey(name)}» перестанет печатать везде, где действует этот набор. Назначить?`)) return cancel();
+    b.key = [...mods, name].join("+");
+    stop(true);
+  };
+  el.addEventListener("click", () => {
+    el.classList.add("wait"); el.textContent = "Нажмите клавиши…"; el.focus();
+    post("hotkeys/pause", { on: true }).catch(fail);
+    addEventListener("keydown", down, true); el.addEventListener("blur", cancel);
+  });
+  show();
+  return el;
+}
+
+async function hotkeys(main) {
+  let [d, m] = await Promise.all([api("hotkeys"), api("macros")]);
+  superName = d.kde ? "Meta" : "Super";
+  let items = structuredClone(d.profiles), current = 0, dirty = false;
+  const pick = h("div", { class: "pick" }), editor = h("div");
+  const info = Object.fromEntries(d.actions.map((a) => [a.name, a]));
+  const groups = d.actions.reduce((g, a) => g.set(a.group, [...(g.get(a.group) || []), a]), new Map());
+  const wanted = location.hash.split("/")[1];  // пришли из макроса за клавишей
+  const game = Object.fromEntries(d.games.map((g) => [g.cls, g.title]));
+  main.append(pageOf("Клавиши", "Работают в любом окне. У игры может быть свой набор: он включается, когда её окно активно.",
+    btn("Набор для игры", () => { items.push({ id: "", title: "", match: [], enabled: true, keys: [{ key: "", do: m.items.length ? "macro.play" : "key", arg: "" }] }); current = items.length - 1; dirty = true; paint(); }, { name: "plus", cls: "main" }),
+    d.note && h("p", { class: "note" }, d.note, " ", h("code", {}, "jarvis press super+alt+z")), h("div", { class: "split" }, pick, editor)));
+
+  const paint = () => {
+    pick.replaceChildren(...items.map((p, i) => h("button", { type: "button", "aria-current": current === i ? "true" : null, onclick: () => { current = i; paint(); } },
+      p.title || "Новый набор", h("small", {}, !p.enabled ? "выключен" : i && d.active.includes(p.id) ? "сейчас действует" : plural(p.keys.length, "клавиша", "клавиши", "клавиш")))));
+    editor.replaceChildren(form(items[current], current));
+  };
+
+  const form = (p, index) => {
+    const touch = () => { dirty = true; };
+    const rows = h("div", { class: "stack" }), where = h("div", { class: "chips" });
+    const paintRows = () => rows.replaceChildren(...p.keys.map((b, i) => {
+      const meta = info[b.do] || { arg: "" };
+      const problem = !dirty && d.problems[b.key];
+      const arg = b.do === "macro.play" ? h("select", { "aria-label": "Макрос", onchange: (e) => { b.arg = e.target.value; touch(); } }, h("option", { value: "" }, "последний записанный"), m.items.map((x) => h("option", { value: x.id, selected: x.id === b.arg || x.title === b.arg }, x.title)))
+        : meta.arg ? h("input", { type: "text", value: b.arg, placeholder: meta.arg, "aria-label": meta.title, oninput: (e) => { b.arg = e.target.value; touch(); } }) : h("span");
+      return h("div", { class: "bind" }, keyField(b, () => { touch(); paintRows(); }),
+        h("select", { "aria-label": "Действие", class: b.do !== "macro.play" && !meta.arg ? "wide" : null, onchange: (e) => { b.do = e.target.value; b.arg = ""; touch(); paintRows(); } }, [...groups].map(([g, list]) => h("optgroup", { label: g }, list.map((a) => h("option", { value: a.name, selected: a.name === b.do }, a.title))))),
+        arg, iconBtn("x", "Убрать", () => { p.keys.splice(i, 1); touch(); paintRows(); }), problem && h("p", { class: "down small" }, `Не работает: ${problem}.`));
+    }));
+    const paintWhere = () => where.replaceChildren(...p.match.map((rule, i) => h("span", { class: "chip" }, game[rule] || rule.replace(/^title:/, "заголовок: "), iconBtn("x", "Убрать", () => { p.match.splice(i, 1); touch(); paintWhere(); }))));
+    paintRows(); paintWhere();
+    const add = (value) => {
+      value = value.trim(); if (!value) return;
+      const cls = d.games.find((g) => g.title.toLowerCase() === value.toLowerCase())?.cls || value.toLowerCase();
+      if (!p.match.includes(cls)) p.match.push(cls);
+      if (!p.title) { p.title = game[cls] || d.windows.find((w) => w.cls.toLowerCase() === cls)?.title.slice(0, 60) || value; const t = $("input", editor); if (t) t.value = p.title; }
+      touch(); paintWhere();
+    };
+    const pickGame = h("select", { "aria-label": "Добавить игру или окно", onchange: (e) => { add(e.target.value); e.target.value = ""; } }, h("option", { value: "" }, "Добавить игру или окно…"),
+      d.windows.length > 0 && h("optgroup", { label: "Недавние окна" }, d.windows.map((w) => h("option", { value: w.cls }, `${w.title.slice(0, 50) || w.cls} (${w.cls})`))),
+      d.games.length > 0 && h("optgroup", { label: "Игры Steam" }, d.games.map((g) => h("option", { value: g.cls }, g.title))));
+    return h("div", { class: "stack", style: "gap:18px" },
+      index > 0 && h("label", { class: "field" }, h("span", {}, "Название"), h("input", { type: "text", value: p.title, placeholder: "Например, Dota 2", oninput: (e) => { p.title = e.target.value; touch(); } })),
+      index > 0 && h("div", { class: "field" }, h("span", {}, "Когда действует"), where, pickGame,
+        h("input", { type: "text", placeholder: "или класс окна: gamescope, title:minecraft", "aria-label": "Класс окна или часть заголовка", onchange: (e) => { add(e.target.value); e.target.value = ""; } })),
+      h("div", { class: "field" }, h("span", {}, "Клавиши"), rows, h("div", { style: "margin-top:7px" }, btn("Добавить клавишу", () => { p.keys.push({ key: "", do: "command", arg: "" }); touch(); paintRows(); }, { name: "plus" }))),
+      index > 0 && h("label", { class: "row" }, h("input", { type: "checkbox", class: "sw", checked: p.enabled, onchange: (e) => { p.enabled = e.target.checked; touch(); } }), "Включён"),
+      h("div", { class: "row" }, btn("Сохранить", run(async () => {
+        const empty = p.keys.some((b) => !b.key);
+        if (empty) throw new Error("Выберите сочетание для каждой строки или уберите лишние");
+        const got = await api("hotkeys", { method: "PUT", body: { profiles: items } });
+        d = { ...d, ...got }; items = structuredClone(d.profiles); dirty = false; paint(); toast("Клавиши сохранены");
+      }), { cls: "main" }), index > 0 && btn("Удалить набор", () => { if (confirm(`Удалить «${p.title || "новый набор"}»?`)) { items.splice(index, 1); current = 0; touch(); paint(); toast("Нажмите «Сохранить», чтобы удалить окончательно"); } }, { name: "trash-2", cls: "bad" })));
+  };
+  if (wanted && m.items.some((x) => x.id === wanted) && !items[0].keys.some((b) => b.arg === wanted)) { items[0].keys.push({ key: "", do: "macro.play", arg: wanted }); dirty = true; }
+  paint();
+  if (wanted) $(".bind:last-child .key", editor)?.scrollIntoView({ block: "center" });
+  return {
+    on: (kind) => {
+      if (kind !== "hotkeys" || dirty) return;
+      api("hotkeys").then((x) => { d = x; if (!dirty && !editor.contains(document.activeElement)) { items = structuredClone(d.profiles); current = Math.min(current, items.length - 1); paint(); } }).catch(fail);
+    },
+  };
+}
+
+// --- история буфера обмена
+
+async function clips(main) {
+  let d = await api("clips");
+  const search = h("input", { type: "search", placeholder: "Найти", "aria-label": "Найти в истории", oninput: () => paint() }), list = h("div", { class: "list", style: "margin-top:14px" }), note = h("div");
+  main.append(pageOf("Буфер обмена", "Всё, что вы копировали. Голосом: «вставь предыдущее», «вставь третье из буфера».",
+    btn("Очистить", run(async () => { if (confirm("Стереть историю? Закреплённое останется.")) await post("clips/clear"); }), { name: "trash-2", cls: "bad" }), note, search, list,
+    h("div", { class: "list", style: "margin-top:26px" },
+      set("Запоминать скопированное", "Пароли из менеджеров паролей в историю не попадают. С телефона историю не видно.", sw("clipboard.enabled")),
+      set("Хранить после выключения", "Иначе история живёт в памяти до выхода из программы, на диск пишется только закреплённое.", sw("clipboard.keep")),
+      set("Сколько записей помнить", null, h("input", { type: "number", min: 5, max: 1000, value: val("clipboard.limit"), onchange: (e) => put("clipboard.limit")(Math.max(5, Math.min(1000, +e.target.value || 100))) })))));
+  const paint = () => {
+    note.replaceChildren(d.note ? h("p", { class: "note" }, d.note) : "");
+    const q = search.value.toLowerCase();
+    const rows = d.items.filter((i) => !q || i.text.toLowerCase().includes(q)).sort((a, b) => b.pin - a.pin);
+    list.replaceChildren(...(rows.length ? rows.map((i) => h("div", { class: "item clip" },
+      h("button", { type: "button", class: "grow", title: "Скопировать", onclick: run(async () => { await post(`clips/${i.id}/copy`); toast("Скопировано"); }) }, h("span", {}, i.text.trim().slice(0, 400)),
+        h("small", {}, fmt.ago(i.at), i.size > 400 && `, ${plural(i.size, "знак", "знака", "знаков")}`)),
+      iconBtn(i.pin ? "pin-off" : "pin", i.pin ? "Открепить" : "Закрепить", run(() => api(`clips/${i.id}`, { method: "PATCH", body: { pin: !i.pin } })), { "aria-pressed": String(i.pin) }),
+      iconBtn("trash-2", "Удалить", run(() => api(`clips/${i.id}`, { method: "DELETE" }))))) : [h("p", { class: "empty" }, q ? "Ничего не нашлось." : "Пока пусто: скопируйте что-нибудь.")]));
+  };
+  paint();
+  return { on: (kind) => { if (kind === "clips") api("clips").then((x) => { d = x; paint(); }).catch(fail); } };
+}
+
 // --- расписание и заметки
 
 const PLAN = { reminder: "Напоминание", alarm: "Будильник", command: "Команда", timer: "Таймер" };
@@ -526,6 +737,26 @@ function trainer() {
   return box;
 }
 
+const DEVICE = { headphones: "headphones", speakers: "speaker", tv: "tv" };
+
+function soundOutputs() {
+  const list = h("div", { class: "stack" });
+  const load = run(async () => {
+    const { items } = await api("outputs").catch((e) => { list.replaceChildren(h("p", { class: "dim" }, e.message)); return { items: null }; });
+    if (!items) return;
+    list.replaceChildren(...items.map((o) => h("div", { class: "model" }, h("input", { type: "radio", name: `outputs`, checked: o.active, "aria-label": o.title, onchange: run(async () => { toast((await post("outputs", { id: o.id })).text); }) }), icon(DEVICE[o.kind] || "volume-2"),
+      h("div", { style: "flex:1;min-width:140px" }, o.title), h("input", { type: "text", style: "max-width:230px", value: o.name, placeholder: "своё название", "aria-label": `Своё название: ${o.title}`, onchange: (e) => {
+        const names = { ...S.settings.sound.names, [o.id]: e.target.value.trim() };
+        if (!names[o.id]) delete names[o.id];
+        save({ sound: { names } });
+      } }))));
+    if (!items.length) list.append(h("p", { class: "dim" }, "Устройств для звука не нашлось."));
+  });
+  load();
+  soundOutputs.load = load;
+  return list;
+}
+
 async function settings(main) {
   const s = S.settings;
   const [mods, devs] = await Promise.all([api("models"), api("devices").catch(() => ({ items: [] }))]);
@@ -562,6 +793,7 @@ async function settings(main) {
       set("Звуковые сигналы", null, sw("voice.chime")),
       set("Двойной хлопок", "Команда, которую он выполнит. Пусто — выключено.", txt("voice.clap", { placeholder: "например: включи музыку" })),
     ]],
+    sound: ["Куда идёт звук", [set("Устройство", "Голосом: «включи наушники», «звук на колонки», «смени устройство звука». Дайте своё название, если их несколько.", soundOutputs(), true)]],
     ai: ["ИИ", aiSection()],
     contacts: ["Контакты", [set("Кому писать в Telegram", "«Напиши Пете скоро буду» откроет чат с готовым текстом. Отправит его слово «отправь».", contacts(), true)]],
     obs: ["OBS", [
@@ -574,7 +806,7 @@ async function settings(main) {
       set("Цвет", null, h("input", { type: "color", value: s.appearance.accent, onchange: (e) => put("appearance.accent")(e.target.value) })),
     ]],
     copy: ["Перенос и выход", [
-      set("Резервная копия", "Настройки, сценарии, заметки и расписание. Ключи и пароли в файл не попадают.", h("div", { class: "row" }, h("a", { class: "btn", href: "/api/export", download: "" }, icon("download"), "Сохранить"),
+      set("Резервная копия", "Настройки, сценарии, макросы, клавиши, заметки и расписание. Ключей доступа и паролей от сервисов в файле нет, но макросы сохраняются как записаны: со всем, что вы в них напечатали.", h("div", { class: "row" }, h("a", { class: "btn", href: "/api/export", download: "" }, icon("download"), "Сохранить"),
         h("label", { class: "btn" }, icon("upload"), "Загрузить", h("input", { type: "file", accept: ".json", hidden: true, onchange: run(async (e) => {
           const file = e.target.files[0];
           if (!file || !confirm("Текущие настройки и сценарии будут заменены. Продолжить?")) return;
@@ -593,6 +825,7 @@ async function settings(main) {
   return {
     on(kind, d) {
       if (kind === "heard") trainer.on?.(d);
+      if (kind === "outputs") soundOutputs.load?.();
       if (kind !== "download") return;
       if (d.error) toast(d.error, true);
       const el = $(`[data-dl="${d.id}"]`);
@@ -708,6 +941,7 @@ function connect() {
     else if (kind === "voice") { S.voice = d; nav(); }
     else if (kind === "settings") api("boot").then((b) => { S.settings = b.settings; look(); nav(); }).catch(() => {});
     else if (kind === "planner") widgets.plans?.();
+    else if (kind === "page") location.hash = d.page;
     view?.on?.(kind, d);
   };
   ws.onclose = () => setTimeout(() => boot().catch(() => ws.onclose()), 1500);

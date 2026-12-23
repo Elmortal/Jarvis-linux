@@ -1,4 +1,4 @@
-"""Настоящая шина D-Bus и поддельные службы: проигрыватель, уведомления, logind."""
+"""Настоящая шина D-Bus и поддельные службы: проигрыватель, уведомления, logind, KDE."""
 
 import shutil
 import socket
@@ -7,12 +7,12 @@ import threading
 import time
 
 import pytest
-from jeepney import HeaderFields, MessageType, new_error, new_method_return
+from jeepney import DBusAddress, HeaderFields, MessageType, new_error, new_method_call, new_method_return, new_signal
 from jeepney.bus_messages import message_bus
 from jeepney.io.blocking import open_dbus_connection
 
 from jarvis import system
-from jarvis.system import dbus, power, sound
+from jarvis.system import clipboard, dbus, kwin, power, record, shortcuts, sound
 
 pytestmark = pytest.mark.skipif(not shutil.which("dbus-daemon"), reason="нет dbus-daemon")
 
@@ -40,11 +40,15 @@ def bus(tmp_path, monkeypatch):
     daemon.wait()
 
 
+SERVICES = {}
+
+
 def service(name, answers):
     """Служба, которая запоминает вызовы. answers: метод → (сигнатура, значения)."""
     calls = []
     conn = open_dbus_connection()
     conn.send_and_get_reply(message_bus.RequestName(name))
+    SERVICES[name] = conn
 
     def loop():
         while True:
@@ -120,3 +124,79 @@ def test_no_bus_is_explained(monkeypatch):
     with pytest.raises(system.Fail, match="D-Bus"):
         dbus.call("a.b", "/", "a.b", "X")
     assert sound.players() == []
+
+
+# --- KDE Plasma: клавиши, активное окно, буфер обмена
+
+
+def emit(sender, path, iface, name, sig=None, body=()):
+    sender.send(new_signal(DBusAddress(path, interface=iface), name, sig, body))
+
+
+def settle(check):
+    for _ in range(200):
+        if check():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_kde_shortcuts(bus):
+    codes = []
+
+    def load(body):
+        codes.append(open(body[0], encoding="utf-8").read())
+        return "i", (7,)
+
+    scripting = service("org.kde.KWin", {"loadScript": load, "unloadScript": ("b", (True,)), "run": (None, ())})
+    accel = service("org.kde.kglobalaccel", {
+        "shortcutNames": ("as", (["f12"],)), "globalShortcutAvailable": lambda body: ("b", (body[0][0][0] != 0x01000030 + 4,)),
+        "setShortcutKeys": ("a(ai)", ([],)), "unregister": ("b", (True,)),
+    })
+    pressed, windows = [], []
+    kde = shortcuts.Kde(pressed.append, lambda cls, title: windows.append((cls, title)))
+    assert ("unregister", ("jarvis-linux", "f12")) in [c[:2] for c in accel]  # остаток прошлого запуска
+    assert ("run", ()) in [c[:2] for c in scripting] and kde._listener.address in codes[0]
+
+    assert kde.set({"super+f9": "Записать", "f5": "Занято"}) == {"f5": "сочетание занято системой или другой программой"}
+    keys = next(c[1] for c in accel if c[0] == "setShortcutKeys")
+    assert keys[0][:2] == ["jarvis-linux", "super+f9"] and keys[1] == [([0x10000000 | 0x01000038, 0, 0, 0],)] and keys[2] == 6
+
+    # нажатие приходит сигналом, окно — вызовом из скрипта KWin
+    sender = open_dbus_connection()
+    emit(sender, "/component/jarvis_linux", "org.kde.kglobalaccel.Component", "globalShortcutPressed", "ssx", ("jarvis-linux", "super+f9", 1))
+    sender.send(new_method_call(DBusAddress(kwin.PATH, bus_name=kde._listener.address, interface=kwin.IFACE), "window", "ss", ("steam_app_730", "CS")))
+    assert settle(lambda: pressed == ["super+f9"] and windows == [("steam_app_730", "CS")])
+
+    kde.set({})
+    assert ("unregister", ("jarvis-linux", "super+f9")) in [c[:2] for c in accel]
+    kde.close()
+    assert scripting[-1][0] == "unloadScript"
+
+
+def test_klipper_history(bus, monkeypatch):
+    monkeypatch.setattr(clipboard, "desktop", lambda: "kde")
+    now = ["первое"]
+    seen = []
+    source, stop = clipboard.watch(seen.append)  # Klipper ещё не запустился: вход в систему
+    assert source == "org.kde.klipper" and "выключен" in clipboard.trouble(source)
+    service("org.kde.klipper", {"getClipboardContents": lambda body: ("s", (now[0],)), "Introspect": ("s", ("clipboardHistoryUpdated",))})
+    assert not clipboard.trouble(source)
+    owner = SERVICES["org.kde.klipper"]
+    for text in ("первое", "▨ 640x480", "второе"):
+        now[0] = text
+        emit(owner, "/klipper", "org.kde.klipper.klipper", "clipboardHistoryUpdated")
+        time.sleep(0.15)
+    assert settle(lambda: seen == ["первое", "второе"])
+    stop()
+
+
+def test_cursor_is_followed_while_recording(bus):
+    service("org.kde.KWin", {"loadScript": ("i", (3,)), "unloadScript": ("b", (True,)), "run": (None, ())})
+    recorder = record.Recorder(lambda: None, lambda why: None)
+    recorder._follow_kwin()
+    listener = recorder._undo[0].__self__
+    sender = open_dbus_connection()
+    sender.send(new_method_call(DBusAddress(kwin.PATH, bus_name=listener.address, interface=kwin.IFACE), "cursor", "iiiiii", (300, 200, 0, 0, 1920, 1080)))
+    assert settle(lambda: recorder.track) and recorder.track[0][1:] == (300, 200) and recorder.screen == [0, 0, 1920, 1080]
+    recorder.stop()
