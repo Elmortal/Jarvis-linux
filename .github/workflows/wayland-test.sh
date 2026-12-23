@@ -142,14 +142,14 @@ PY
   wait_for '[ "$(kwin desktop)" = "$WAS" ]' 10
 
   # Макросы, клавиши, буфер обмена и выбор устройства звука
-  # Klipper живёт внутри панели Plasma, здесь его загружает отдельная программа. qml6 не подходит: он закрывается
-  # вместе со служебным окном буфера обмена
+  # Klipper живёт внутри панели Plasma, здесь его загружает отдельная программа
   printf 'import QtQml\nimport org.kde.plasma.private.clipboard\nQtObject { property var it: KlipperInterface {} }\n' > /tmp/klipper.qml
   /usr/bin/python3 - > /tmp/klipper.log 2>&1 <<'PY' &
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtWidgets import QApplication
 app = QApplication(["klipper"])
 app.setQuitOnLastWindowClosed(False)
+app.setQuitLockEnabled(False)  # иначе программа закроется, когда Klipper закончит первую же фоновую запись
 engine = QQmlApplicationEngine("/tmp/klipper.qml")
 print("код завершения:", app.exec(), flush=True)
 PY
