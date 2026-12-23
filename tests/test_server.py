@@ -51,6 +51,12 @@ def test_stranger_gets_nothing(web):
     assert ask("POST", "/api/command", json={"text": "открой ютуб"}, headers={"Origin": "https://evil.example"})[0] == 403
 
 
+def test_terminal_gets_the_answer_and_the_error(web):
+    _, ask = web
+    assert ask("POST", "/api/command", json={"text": "сколько будет 7 умножить на 8", "wait": True}) == (200, {"answer": "56", "error": False})
+    assert ask("POST", "/api/command", json={"text": "абракадабра кракозябра", "wait": True})[1]["error"] is True
+
+
 def test_phone_can_command_but_not_configure(web, a, did):
     server, ask = web
     assert ask("PATCH", "/api/settings", json={"remote": {"enabled": True}})[0] == 200

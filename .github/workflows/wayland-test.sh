@@ -101,14 +101,21 @@ from jarvis.system import dbus
 if sys.argv[1] == "desktop":
     print(dbus.call("org.kde.KWin", "/VirtualDesktopManager", "org.freedesktop.DBus.Properties", "Get", "ss", ("org.kde.KWin.VirtualDesktopManager", "current"))[0][1])
 else:
-    ids = [m[0] for m in dbus.call("org.kde.KWin", "/WindowsRunner", "org.kde.krunner1", "Match", "s", ("foot",))[0]]
-    info = dbus.call("org.kde.KWin", "/KWin", "org.kde.KWin", "getWindowInfo", "s", (ids[0].split("_", 1)[1],))[0]
-    print({k: v[1] for k, v in info.items()}.get("maximizeHorizontal"))
+    for name in ("foot", "jarvis"):
+        ids = [m[0] for m in dbus.call("org.kde.KWin", "/WindowsRunner", "org.kde.krunner1", "Match", "s", (name,))[0]]
+        info = dbus.call("org.kde.KWin", "/KWin", "org.kde.KWin", "getWindowInfo", "s", (ids[0].split("_", 1)[1],))[0] if ids else {}
+        got = {k: v[1] for k, v in info.items()}
+        print(name, got.get("maximizeHorizontal"), f"{got.get('width')}x{got.get('height')}", end="; ")
 PY
   }
   echo "до: развёрнуто=$(kwin max), стол=$(kwin desktop)"
+  busctl --user --no-pager introspect org.kde.kglobalaccel /component/kwin 2>&1 | grep -i invoke || busctl --user --no-pager list 2>/dev/null | grep -i kde || true
+  say "переключись на foot"
+  sleep 1
   say "разверни окно"
-  wait_for '[ "$(kwin max)" != 0 ]' 10
+  sleep 1
+  kwin max
+  wait_for 'kwin max | grep -q "foot [^0N]"' 10
   ok "окно развёрнуто: $(kwin max)"
   WAS=$(kwin desktop)
   export WAS
@@ -128,6 +135,8 @@ else
   say "второй рабочий стол"
   wait_for 'swaymsg -t get_workspaces | jq -e ".[] | select(.focused and .num==2)" >/dev/null' 10
   ok "рабочий стол переключён"
+  # В сеансе без клавиатуры первое нажатие теряется, поэтому держим подключённой одну виртуальную
+  wtype -s 600000 -k Shift_L &
   foot sh -c 'read -r x; echo "$x" > /tmp/typed' &
   sleep 2
   say "напечатай Привет, мир!"

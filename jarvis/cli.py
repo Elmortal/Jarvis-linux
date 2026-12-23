@@ -197,8 +197,10 @@ def demo(args: argparse.Namespace) -> int:
 def do(args: argparse.Namespace) -> int:
     text = " ".join(args.text)
     try:
-        call("/api/command", {"text": text})
-        return 0
+        got = call("/api/command", {"text": text, "wait": True}, timeout=900)
+        if got.get("answer"):
+            print(got["answer"])
+        return int(bool(got.get("error")))
     except ConnectionError:
         pass
     # Ассистент не запущен — выполняем сами, без голоса

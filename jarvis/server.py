@@ -250,7 +250,11 @@ class Server:
         })
 
     async def command(self, request: web.Request) -> web.Response:
-        text = str((await request.json())["text"])[:2000]
+        data = await request.json()
+        text = str(data["text"])[:2000]
+        if data.get("wait") and request["role"] != "remote":  # терминалу нужен ответ и признак ошибки
+            answer = await self._bg(self.a.handle, text, "text")
+            return web.json_response({"answer": answer, "error": bool(self.a.log and self.a.log[-1].get("error"))})
         self.a.submit(text, "remote" if request["role"] == "remote" else "text")
         return web.json_response({})
 
