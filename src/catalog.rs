@@ -458,6 +458,28 @@ fn find_folders() -> Table {
     out
 }
 
+/// Выдуманные программы для показа.
+fn demo_tables(spoken: &Spoken) -> [Table; 4] {
+    use crate::demo::{APPS, FOLDERS, GAMES};
+    let app = |(id, title): &(&str, &str)| {
+        let known = spoken.iter().filter(|(key, _)| id.to_lowercase().contains(&key.to_lowercase())).flat_map(|(_, words)| words);
+        let mut item = Item::new(Kind::App, id, title, id, [title.to_string()].into_iter().chain(known.cloned()));
+        item.call((*id == "firefox").then_some("браузер"));
+        item.process = id.to_string();
+        (id.to_string(), item)
+    };
+    let game = |(id, title): &(&str, &str)| {
+        let key = format!("steam-{id}");
+        (key.clone(), Item::new(Kind::Game, &key, title, &format!("steam://rungameid/{id}"), game_names(title)))
+    };
+    let folder = |(id, title, names): &(&str, &str, &[&str])| {
+        (id.to_string(), Item::new(Kind::Folder, id, title, &format!("~/{title}"), names.iter().copied()))
+    };
+    let (sites, _) = crate::commands::builtin_names();
+    let sites = Catalog::new(&sites, Spoken::new()).sites;
+    [APPS.iter().map(app).collect(), GAMES.iter().map(game).collect(), sites, FOLDERS.iter().map(folder).collect()]
+}
+
 // --- каталог ----------------------------------------------------------------
 
 #[derive(Default)]
@@ -491,6 +513,9 @@ impl Catalog {
     }
 
     pub fn scan(&self) {
+        if crate::sys::demo() {
+            return self.fill(demo_tables(&self.spoken));
+        }
         let (mut apps, mut games) = (find_apps(&self.spoken), find_games());
         let from_menu: Vec<String> = apps.values().filter(|i| i.kind == Kind::Game).map(|i| i.id.clone()).collect();
         for id in from_menu {

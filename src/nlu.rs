@@ -382,7 +382,7 @@ const JARVIS_HEARD: &[&str] = &[
     "чарлз", "джарльз", "жарльз",
 ];
 
-fn is_wake(word: &str, wake_words: &[String]) -> bool {
+pub fn is_wake(word: &str, wake_words: &[String]) -> bool {
     let skeleton = |w: &str| w.chars().filter(|c| !"аеиоуыэюяьъй".contains(*c)).collect::<Vec<_>>();
     wake_words.iter().map(|w| low(w.trim())).filter(|w| !w.is_empty()).any(|wake| {
         if word == wake || (wake == "джарвис" && JARVIS_HEARD.contains(&word)) {

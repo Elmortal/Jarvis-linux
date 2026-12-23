@@ -46,6 +46,7 @@ fn book(golden: &Json) -> Book {
         macros: names("macros"),
         sound_names: names("sound_names"),
         sound_titles: names("sound_titles"),
+        devices: Arc::new(Vec::new),
     };
     let dir = std::env::temp_dir().join(format!("jarvis-phrases-{}", std::process::id()));
     let settings = Settings::load(dir.join("settings.json"));

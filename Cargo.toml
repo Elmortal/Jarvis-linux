@@ -15,13 +15,22 @@ name = "jarvis"
 path = "src/main.rs"
 
 [dependencies]
+base64 = "0.22"
+bzip2 = "0.6"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+httparse = "1"
 indexmap = { version = "2", features = ["serde"] }
 libc = "0.2"
+miniz_oxide = "0.8"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+sha1 = "0.10"
+sha2 = "0.10"
+tar = { version = "0.4", default-features = false }
 toml = { version = "0.9", default-features = false, features = ["parse", "preserve_order", "serde", "std"] }
+x11rb = { version = "0.13", features = ["record", "xfixes", "xkb", "xtest"] }
 
 [profile.release]
 lto = "thin"

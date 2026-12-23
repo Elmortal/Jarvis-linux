@@ -105,7 +105,7 @@ struct Sites {
 
 /// Встроенные сайты и то, как произносят названия программ.
 pub fn builtin_names() -> (Spoken, Spoken) {
-    let names: Sites = toml::from_str(include_str!("../jarvis/packs/sites.toml")).expect("sites.toml проверен тестами");
+    let names: Sites = toml::from_str(include_str!("../packs/sites.toml")).expect("sites.toml проверен тестами");
     (names.sites, names.app_names)
 }
 
@@ -121,7 +121,7 @@ pub struct Book {
 impl Book {
     /// Собирает команды заново. `known` проверяет, есть ли такое действие.
     pub fn build(matcher: Matcher, settings: &Settings, packs: &Path, scenarios: &[Json], known: impl Fn(&str) -> bool) -> Book {
-        let builtin: Pack = toml::from_str(include_str!("../jarvis/packs/commands.toml")).expect("commands.toml проверен тестами");
+        let builtin: Pack = toml::from_str(include_str!("../packs/commands.toml")).expect("commands.toml проверен тестами");
         let disabled: HashSet<String> = settings.list("disabled_commands").into_iter().collect();
         let extra = settings.get("extra_phrases");
         let mut builder = Builder {

@@ -319,3 +319,97 @@ pub fn need(tools: &[&'static str], what: &str) -> Res<&'static str> {
         Fail(format!("{what}: не хватает программы. Поставьте её так: {}", install_hint(tools[0])))
     })
 }
+
+/// Команда, код возврата которой не важен. Программы нет или она зависла — пустая строка.
+pub fn quiet(argv: &[&str]) -> String {
+    if demo() {
+        demo_note(argv.join(" "));
+        return String::new();
+    }
+    finish(argv, None, Duration::from_secs(8)).map(|done| done.out).unwrap_or_default()
+}
+
+/// Запускает поток с именем: так его видно в журнале и отладчике.
+pub fn thread(name: &str, body: impl FnOnce() + Send + 'static) {
+    if let Err(e) = std::thread::Builder::new().name(name.into()).spawn(body) {
+        log!("поток {name} не запущен: {e}");
+    }
+}
+
+/// Сведения о дистрибутиве из os-release: `ID`, `PRETTY_NAME` и другие.
+pub fn distro(key: &str) -> String {
+    static INFO: LazyLock<Vec<(String, String)>> = LazyLock::new(|| {
+        let text = ["/etc/os-release", "/usr/lib/os-release"].iter().find_map(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+        let pairs = text.lines().filter_map(|line| line.split_once('='));
+        pairs.map(|(k, v)| (k.to_string(), v.trim().trim_matches(['"', '\'']).to_string())).collect()
+    });
+    INFO.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()).unwrap_or_default()
+}
+
+/// `~/папка` → полный путь.
+pub fn expand(path: &str) -> PathBuf {
+    match path.strip_prefix('~') {
+        Some("") => home(),
+        Some(rest) if rest.starts_with('/') => home().join(&rest[1..]),
+        _ => PathBuf::from(path),
+    }
+}
+
+/// Процентное кодирование для адресов.
+pub fn url_encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for b in text.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { out.push(b.into()) } else { out += &format!("%{b:02X}") }
+    }
+    out
+}
+
+pub fn url_decode(text: &str) -> String {
+    let mut out = Vec::with_capacity(text.len());
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let code = (bytes[i] == b'%').then(|| text.get(i + 1..i + 3).and_then(|hex| u8::from_str_radix(hex, 16).ok())).flatten();
+        out.push(code.unwrap_or(bytes[i]));
+        i += if code.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Флажок, которого можно ждать: «остановись», «настройки сменились».
+#[derive(Default)]
+pub struct Flag {
+    up: Mutex<bool>,
+    turn: std::sync::Condvar,
+}
+
+impl Flag {
+    pub fn set(&self) {
+        *self.up.lock().unwrap() = true;
+        self.turn.notify_all();
+    }
+
+    pub fn clear(&self) {
+        *self.up.lock().unwrap() = false;
+    }
+
+    pub fn is_set(&self) -> bool {
+        *self.up.lock().unwrap()
+    }
+
+    /// Ждёт не дольше указанного и говорит, поднят ли флажок.
+    pub fn wait(&self, time: Duration) -> bool {
+        let up = self.up.lock().unwrap();
+        *self.turn.wait_timeout_while(up, time, |up| !*up).unwrap().0
+    }
+}
+
+/// Аргумент для оболочки: в кавычках, если без них он значил бы что-то другое.
+pub fn quote(text: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "@%+=:,./-_".contains(c);
+    if !text.is_empty() && text.chars().all(plain) { text.into() } else { format!("'{}'", text.replace('\'', r#"'"'"'"#)) }
+}
+
+pub fn join(argv: &[String]) -> String {
+    argv.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ")
+}

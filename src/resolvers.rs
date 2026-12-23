@@ -55,6 +55,8 @@ pub struct Sources {
     pub sound_names: Names,
     /// Настоящие названия устройств: спрашиваем систему, только когда без этого не обойтись.
     pub sound_titles: Names,
+    /// Устройства умного дома.
+    pub devices: Names,
 }
 
 /// Все слоты, которым мало самой фразы.
@@ -68,7 +70,7 @@ pub fn all(catalog: &Arc<Catalog>, from: Sources) -> Vec<(String, Resolver)> {
         }
         best_name(said, &names(), 0.8).map(sure)
     }
-    let Sources { contacts, macros, sound_names, sound_titles } = from;
+    let Sources { contacts, macros, sound_names, sound_titles, devices } = from;
     let ears = sound_names.clone();
     let slots: Vec<(&str, Resolver)> = vec![
         ("target", catalog.resolver(&Kind::ALL)),
@@ -86,6 +88,9 @@ pub fn all(catalog: &Arc<Catalog>, from: Sources) -> Vec<(String, Resolver)> {
         })),
         ("macro", Box::new(move |p: &Phrase| {
             if p.tokens.len() > 5 { None } else { best_name(&p.joined(), &macros(), 0.65).map(sure) }
+        })),
+        ("device", Box::new(move |p: &Phrase| {
+            if p.tokens.len() > 6 { None } else { best_name(&p.joined(), &devices(), 0.8).map(sure) }
         })),
         ("ears", Box::new(move |p: &Phrase| known(&p.joined(), &ears))),
         ("sound", Box::new(move |p: &Phrase| {

@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 
 use crate::sys::{env, home};
 
-const APP: &str = "jarvis-linux";
+pub const APP: &str = "jarvis-linux";
 
 fn xdg(var: &str, default: &str) -> PathBuf {
     env(var).map_or_else(|| home().join(default), PathBuf::from).join(APP)
@@ -72,6 +72,7 @@ pub fn defaults() -> Value {
             "role": "short",
             "roles": {}, // свои тексты ролей: {"short": "…"}
             "allow_commands": true,
+            "memory": [], // что ассистент помнит о пользователе
         },
         "general": {
             "city": "",
@@ -80,12 +81,14 @@ pub fn defaults() -> Value {
             "screenshots_dir": "",
             "autostart": false,
             "confirm_power": true,
+            "proxy": "", // для ИИ, погоды и загрузок; пусто — из окружения
         },
         "appearance": {"theme": "dark", "accent": "#e8b04a", "background": "", "background_dim": 0.6},
         "clipboard": {"enabled": true, "keep": false, "limit": 100}, // keep — помнить историю после перезапуска
         "sound": {"names": {}}, // {"id устройства": "как его называют"}
         "remote": {"enabled": false, "port": 8765, "token": ""},
         "obs": {"host": "127.0.0.1", "port": 4455, "password": ""},
+        "home": {"url": "", "token": ""}, // Home Assistant
         "contacts": [], // [{"name": "Петя", "telegram": "username или +7…"}]
         "app_aliases": {}, // {"id приложения": ["моё название"]}
         "disabled_commands": [],
@@ -186,6 +189,11 @@ impl Settings {
         write_json(&self.path, &Value::Object(data.clone()), true)
     }
 
+    /// Все настройки вместе с секретами.
+    pub fn all(&self) -> Value {
+        Value::Object(self.data.read().unwrap().clone())
+    }
+
     /// Копия для интерфейса: вместо ключей и паролей — только признак, что они есть.
     pub fn public(&self) -> Value {
         let filled = |v: &Value| Value::Bool(v.as_str().is_some_and(|s| !s.is_empty()));
@@ -194,11 +202,37 @@ impl Settings {
             keys.values_mut().for_each(|v| *v = filled(v));
         }
         out["obs"]["password"] = filled(&out["obs"]["password"]);
+        out["home"]["token"] = filled(&out["home"]["token"]);
         if let Some(remote) = out["remote"].as_object_mut() {
             remote.shift_remove("token");
         }
         out
     }
+}
+
+/// Не даёт записать в настройки неизвестные ключи и значения не того типа. Ошибка — почему нельзя.
+pub fn valid_patch(patch: &Value) -> Result<Map<String, Value>, String> {
+    fn check(patch: &Value, shape: &Value, path: &str) -> Result<Map<String, Value>, String> {
+        let Some(patch) = patch.as_object() else { return Err("Ожидались настройки".into()) };
+        let mut out = Map::new();
+        for (key, value) in patch {
+            let place = format!("{path}{key}");
+            let good = match shape.get(key) {
+                None => return Err(format!("Нет такой настройки: {place}")),
+                Some(old @ Value::Object(inside)) if !inside.is_empty() => {
+                    out.insert(key.clone(), Value::Object(check(value, old, &format!("{place}."))?));
+                    continue;
+                }
+                Some(old) => std::mem::discriminant(old) == std::mem::discriminant(value),
+            };
+            if !good {
+                return Err(format!("Неверное значение: {place}"));
+            }
+            out.insert(key.clone(), value.clone());
+        }
+        Ok(out)
+    }
+    check(patch, &defaults(), "")
 }
 
 /// Строки из списка JSON; всё остальное пропускается.
