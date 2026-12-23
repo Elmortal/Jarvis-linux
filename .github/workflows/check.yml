@@ -89,3 +89,21 @@ jobs:
         run: |
           text=$(tr '\r' '\n' < log | grep -v '━' | tail -n 40 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
           echo "::${{ job.status == 'success' && 'notice' || 'error' }} title=Рабочий стол::$text"
+
+  wayland:
+    # Arch с пакетами как в FurrOS: настоящий сеанс Wayland, звук и команда голосом
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        desktop: [kde, sway]
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          set -o pipefail
+          sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0
+          docker run --rm --shm-size=1g --security-opt seccomp=unconfined --security-opt apparmor=unconfined -v "$PWD:/src:ro" archlinux:latest bash /src/.github/workflows/wayland-test.sh ${{ matrix.desktop }} 2>&1 | tee log
+      - if: always()
+        run: |
+          text=$(tr '\r' '\n' < log | grep -v '━\|^[a-z0-9-]*: [0-9]*%$' | grep . | tail -n 55 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          echo "::${{ job.status == 'success' && 'notice' || 'error' }} title=Wayland ${{ matrix.desktop }}::$text"

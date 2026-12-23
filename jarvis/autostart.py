@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shlex
 import shutil
@@ -16,10 +17,41 @@ ENTRY = "jarvis-linux.desktop"
 # Эти окружения не читают ~/.config/autostart, строку нужно добавить в их настройки
 MANUAL = {
     "hyprland": ("~/.config/hypr/hyprland.conf", "exec-once = {cmd}"),
+    "hyprland-lua": ("~/.config/hypr/hyprland.lua", 'hl.on("hyprland.start", function() hl.exec_cmd({quoted}) end)'),
     "sway": ("~/.config/sway/config", "exec {cmd}"),
     "i3": ("~/.config/i3/config", "exec --no-startup-id {cmd}"),
     "niri": ("~/.config/niri/config.kdl", "spawn-at-startup {args}"),
+    "bspwm": ("~/.config/bspwm/bspwmrc", "{cmd} &"),
+    "awesome": ("~/.config/awesome/rc.lua", 'require("awful").spawn.once({quoted})'),
+    "qtile": ("~/.config/qtile/config.py", 'import subprocess; from libqtile import hook; hook.subscribe.startup_once(lambda: subprocess.Popen({list}))'),
 }
+# Клавиша «Говорить». Super+J в большинстве этих окружений уже занята
+LISTEN = {
+    "hyprland": ("~/.config/hypr/hyprland.conf", "bind = SUPER, Z, exec, {cmd}"),
+    "hyprland-lua": ("~/.config/hypr/hyprland.lua", 'hl.bind("SUPER + Z", hl.dsp.exec_cmd({quoted}))'),
+    "sway": ("~/.config/sway/config", "bindsym Mod4+z exec {cmd}"),
+    "i3": ("~/.config/i3/config", "bindsym Mod4+z exec --no-startup-id {cmd}"),
+    "niri": ("~/.config/niri/config.kdl, в разделе binds", "Super+Z {{ spawn {args}; }}"),
+    "bspwm": ("~/.config/sxhkd/sxhkdrc, две строки", "\nsuper + z\n    {cmd}"),
+    "awesome": ("~/.config/awesome/rc.lua, в списке globalkeys", 'awful.key({{ "Mod4" }}, "z", function() awful.spawn({quoted}) end),'),
+    "qtile": ("~/.config/qtile/config.py", 'keys.append(Key(["mod4"], "z", lazy.spawn({quoted})))'),
+}
+
+
+def _config_kind() -> str:
+    """Окружение, а для Hyprland ещё и формат настроек: с версии 0.57 читается только hyprland.lua."""
+    de = desktop()
+    if de == "hyprland":
+        folder = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "hypr"
+        if (folder / "hyprland.lua").exists() or not (folder / "hyprland.conf").exists():
+            return "hyprland-lua"
+    return de
+
+
+def _fill(line: str, argv: list[str]) -> str:
+    cmd = shlex.join(argv)
+    return line.format(cmd=cmd, quoted=json.dumps(cmd, ensure_ascii=False), args=" ".join(json.dumps(a, ensure_ascii=False) for a in argv),
+                       list=json.dumps(argv, ensure_ascii=False))
 
 
 def launcher() -> list[str]:
@@ -46,24 +78,22 @@ def set_autostart(on: bool) -> None:
 
 def manual_hint() -> str:
     """Для оконных менеджеров без автозапуска: что и куда вписать."""
-    if desktop() not in MANUAL:
+    if _config_kind() not in MANUAL:
         return ""
-    file, line = MANUAL[desktop()]
-    argv = [*launcher(), "start", "--hidden"]
-    return f"{file}: " + line.format(cmd=shlex.join(argv), args=" ".join(f'"{a}"' for a in argv))
+    file, line = MANUAL[_config_kind()]
+    return f"{file}: " + _fill(line, [*launcher(), "start", "--hidden"])
 
 
 def listen_hint() -> str:
     """Как повесить «Говорить» на клавишу: в Wayland программы не могут перехватывать клавиши сами."""
-    cmd = shlex.join([*launcher(), "listen"])
+    argv = [*launcher(), "listen"]
+    if _config_kind() in LISTEN:
+        file, line = LISTEN[_config_kind()]
+        return f"{file}: " + _fill(line, argv)
     return {
-        "hyprland": f"~/.config/hypr/hyprland.conf: bind = SUPER, J, exec, {cmd}",
-        "sway": f"~/.config/sway/config: bindsym $mod+j exec {cmd}",
-        "i3": f"~/.config/i3/config: bindsym $mod+j exec --no-startup-id {cmd}",
-        "niri": '~/.config/niri/config.kdl: Mod+J { spawn ' + " ".join(f'"{a}"' for a in shlex.split(cmd)) + "; }",
-        "gnome": f"Настройки → Клавиатура → Комбинации клавиш → Дополнительные комбинации. Команда: {cmd}",
-        "kde": f"Параметры системы → Комбинации клавиш → Добавить → Команда. Команда: {cmd}",
-    }.get(desktop(), f"Настройки клавиатуры → свои сочетания клавиш. Команда: {cmd}")
+        "gnome": "Настройки → Клавиатура → Комбинации клавиш → Дополнительные комбинации",
+        "kde": "Параметры системы → Комбинации клавиш → Добавить → Команда",
+    }.get(desktop(), "Настройки клавиатуры → свои сочетания клавиш") + f". Команда: {shlex.join(argv)}"
 
 
 RULE = 'KERNEL=="uinput", SUBSYSTEM=="misc", MODE="0660", GROUP="input", TAG+="uaccess", OPTIONS+="static_node=uinput"\n'

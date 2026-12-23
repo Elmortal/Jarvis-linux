@@ -95,7 +95,7 @@ def distro() -> dict[str, str]:
 @lru_cache
 def desktop() -> str:
     """gnome, kde, hyprland, sway, xfce, cinnamon, mate, lxqt, niri, i3, … или пустая строка."""
-    names = (os.environ.get("XDG_CURRENT_DESKTOP", "") + ":" + os.environ.get("DESKTOP_SESSION", "")).lower()
+    names = ":".join(os.environ.get(k, "") for k in ("XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION")).lower()
     if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
         return "hyprland"
     if os.environ.get("NIRI_SOCKET"):
@@ -107,6 +107,7 @@ def desktop() -> str:
     for key in (
         "hyprland", "niri", "sway", "kde", "plasma", "cinnamon", "gnome", "unity", "budgie", "xfce", "mate",
         "lxqt", "lxde", "deepin", "pantheon", "cosmic", "i3", "wayfire", "river", "enlightenment",
+        "bspwm", "awesome", "qtile",
     ):
         if key in names:
             return {"plasma": "kde", "unity": "gnome"}.get(key, key)

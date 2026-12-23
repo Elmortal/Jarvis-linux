@@ -134,12 +134,36 @@ class _Ewmh:
 
 # --- общий вход -------------------------------------------------------------
 
+# Действие → команда на Lua и она же в прежнем виде. С версии 0.57 Hyprland понимает только Lua
 _HYPR = {
-    "close": ["killactive"], "fullscreen": ["fullscreen", "0"], "maximize": ["fullscreen", "1"],
-    "minimize": ["movetoworkspacesilent", "special:minimized"], "next_window": ["cyclenext"],
-    "desktop_next": ["workspace", "e+1"], "desktop_prev": ["workspace", "e-1"], "left": ["movewindow", "l"],
-    "right": ["movewindow", "r"], "on_top": ["pin"], "float": ["togglefloating"], "to_next_desktop": ["movetoworkspace", "r+1"],
+    "close": ("hl.dsp.window.close({})", "killactive"),
+    "fullscreen": ('hl.dsp.window.fullscreen({ mode = "fullscreen" })', "fullscreen", "0"),
+    "maximize": ('hl.dsp.window.fullscreen({ mode = "maximized" })', "fullscreen", "1"),
+    "minimize": ('hl.dsp.window.move({ workspace = "special:minimized", follow = false })', "movetoworkspacesilent", "special:minimized"),
+    "next_window": ("hl.dsp.window.cycle_next({})", "cyclenext"),
+    "desktop_next": ('hl.dsp.focus({ workspace = "e+1" })', "workspace", "e+1"),
+    "desktop_prev": ('hl.dsp.focus({ workspace = "e-1" })', "workspace", "e-1"),
+    "left": ('hl.dsp.window.move({ direction = "left" })', "movewindow", "l"),
+    "right": ('hl.dsp.window.move({ direction = "right" })', "movewindow", "r"),
+    "on_top": ("hl.dsp.window.pin({})", "pin"),
+    "float": ("hl.dsp.window.float({})", "togglefloating"),
+    "to_next_desktop": ('hl.dsp.window.move({ workspace = "r+1" })', "movetoworkspace", "r+1"),
+    "desktop": ('hl.dsp.focus({ workspace = "%s" })', "workspace", "%s"),
+    "close_window": ('hl.dsp.window.close({ window = "address:%s" })', "closewindow", "address:%s"),
+    "focus_window": ('hl.dsp.focus({ window = "address:%s" })', "focuswindow", "address:%s"),
+    "exit": ("hl.dsp.exit()", "exit"),
 }
+
+
+def hypr(name: str, arg: object = "") -> None:
+    lua, *old = (part.replace("%s", str(arg)) for part in _HYPR[name])
+    reply = run("hyprctl", "dispatch", lua, check=False).strip()
+    if "invalid dispatcher" in reply.lower():  # настройки ещё в старом формате
+        reply = run("hyprctl", "dispatch", *old, check=False).strip()
+    if not reply.startswith("ok") and not demo():
+        raise Fail(f"Hyprland не выполнил команду: {reply.splitlines()[0] if reply else 'нет ответа'}")
+
+
 _SWAY = {
     "close": "kill", "fullscreen": "fullscreen toggle", "minimize": "move scratchpad", "next_window": "focus next",
     "desktop_next": "workspace next", "desktop_prev": "workspace prev", "left": "move left", "right": "move right",
@@ -165,13 +189,9 @@ def act(name: str, arg: int = 0) -> None:
         demo_log.append(f"окно: {name} {arg or ''}".strip())
         return
     de = desktop()
-    if de == "hyprland" and has("hyprctl"):
-        if name == "desktop":
-            run("hyprctl", "dispatch", "workspace", str(arg))
-            return
-        if name in _HYPR:
-            run("hyprctl", "dispatch", *_HYPR[name])
-            return
+    if de == "hyprland" and has("hyprctl") and name in _HYPR:
+        hypr(name, arg)
+        return
     if de in ("sway", "i3") and (name in _SWAY or name == "desktop"):
         msg = "swaymsg" if de == "sway" else "i3-msg"
         run(msg, f"workspace number {arg}" if name == "desktop" else _SWAY[name])
@@ -210,7 +230,7 @@ def by_app(query: str, action: str) -> bool:
         clients = json.loads(run("hyprctl", "-j", "clients") or "[]")
         hits = [c["address"] for c in clients if q in f"{c['class']} {c['initialClass']}".lower()]
         for address in hits if action == "close" else hits[:1]:
-            run("hyprctl", "dispatch", "closewindow" if action == "close" else "focuswindow", f"address:{address}")
+            hypr("close_window" if action == "close" else "focus_window", address)
         return bool(hits)
     if de in ("sway", "i3"):
         msg = "swaymsg" if de == "sway" else "i3-msg"

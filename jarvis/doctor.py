@@ -18,6 +18,7 @@ def session() -> str:
     names = {
         "gnome": "GNOME", "kde": "KDE Plasma", "hyprland": "Hyprland", "sway": "Sway", "xfce": "Xfce", "cinnamon": "Cinnamon",
         "mate": "MATE", "lxqt": "LXQt", "niri": "niri", "i3": "i3", "cosmic": "COSMIC", "budgie": "Budgie",
+        "deepin": "Deepin", "bspwm": "bspwm", "awesome": "awesome", "qtile": "Qtile",
     }
     where = names.get(desktop(), desktop() or "окружение не определено")
     return f"{where}, {'Wayland' if wayland() else 'X11' if x11() else 'без графического сеанса'}"

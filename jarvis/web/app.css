@@ -166,7 +166,7 @@ button.chip:hover, .chip[aria-pressed="true"] { background: color-mix(in srgb, v
 .model input { accent-color: var(--accent); width: 18px; height: 18px; margin: 0; }
 .qr { width: 220px; border-radius: 12px; overflow: hidden; background: #fff; }
 .qr svg { display: block; width: 100%; height: auto; }
-code { font: 13px/1.5 ui-monospace, "JetBrains Mono", monospace; background: var(--raise); padding: 2px 7px; border-radius: 6px; overflow-wrap: anywhere; }
+code { font: 13px/1.5 ui-monospace, "JetBrains Mono", monospace; background: var(--raise); padding: 2px 7px; border-radius: 6px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .note { background: color-mix(in srgb, var(--accent) 13%, var(--card)); border-radius: 10px; padding: 12px 16px; margin-bottom: 18px; }
 .jump { display: flex; gap: 4px; flex-wrap: wrap; margin: 0 0 6px -10px; }
 .jump a { padding: 6px 10px; border-radius: 8px; color: var(--dim); text-decoration: none; }

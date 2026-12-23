@@ -476,7 +476,9 @@ async function phone(main) {
     d.enabled && h("section", { class: "section" }, h("div", { class: "row", style: "gap:28px;align-items:flex-start" },
       h("div", { class: "qr", innerHTML: d.qr }),
       h("div", { class: "stack", style: "max-width:380px" }, h("p", {}, "Наведите камеру телефона на код. Ссылка работает как ключ, никому её не пересылайте."), h("code", {}, d.url.replace(/\?t=.*/, "")),
-        h("p", { class: "dim small" }, `Если страница не открывается, разрешите в брандмауэре порт ${new URL(d.url).port}.`),
+        d.firewall ? h("div", { class: "note stack" }, h("div", {}, "В системе включён межсетевой экран ufw. Если страница на телефоне не открывается, выполните в терминале:"),
+          h("div", { class: "row", style: "flex-wrap:nowrap" }, h("code", { class: "grow" }, d.firewall), iconBtn("copy", "Скопировать команду", () => navigator.clipboard.writeText(d.firewall).then(() => toast("Скопировано")))))
+          : h("p", { class: "dim small" }, `Если страница не открывается, разрешите в брандмауэре порт ${new URL(d.url).port}.`),
         h("div", {}, btn("Отозвать доступ", run(async () => { await post("remote/reset"); toast("Старая ссылка больше не работает"); route(); }), { cls: "bad" })))))));
 }
 

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import io
+import ipaddress
 import json
 import logging
+import re
 import secrets
 import socket
 import time
@@ -20,7 +22,7 @@ from .actions import ACTIONS
 from .catalog import icon_file
 from .engine import Assistant
 from .nlu import TemplateError, compile_template
-from .system import Fail, screen
+from .system import Fail, run, screen
 
 log = logging.getLogger("jarvis")
 WEB = Path(str(resources.files("jarvis") / "web"))
@@ -37,6 +39,22 @@ def lan_address() -> str:
             return s.getsockname()[0]
         except OSError:
             return "127.0.0.1"
+
+
+def firewall_hint(address: str, port: int, conf: str = "/etc/ufw/ufw.conf") -> str:
+    """Команда, которая пустит телефон через ufw. Есть ли уже такое правило, без пароля не узнать."""
+    try:
+        if not re.search(r"^ENABLED=yes", Path(conf).read_text(), re.M):
+            return ""
+    except OSError:
+        return ""
+    network = ipaddress.ip_network(f"{address}/24", strict=False)
+    try:
+        found = re.search(rf"inet ({re.escape(address)}/\d+)", run("ip", "-o", "-4", "addr", check=False))
+        network = ipaddress.ip_network(found[1], strict=False) if found else network
+    except Fail:
+        pass
+    return f"sudo ufw allow from {network} to any port {port} proto tcp"
 
 
 def valid_patch(patch: object, shape: dict = config.DEFAULTS, path: str = "") -> dict:
@@ -577,7 +595,7 @@ class Server:
         url = f"http://{lan_address()}:{self.port}/remote?t={s.get('remote.token')}"
         out = io.BytesIO()
         segno.make(url, error="m").save(out, kind="svg", scale=6, border=2, xmldecl=False, svgns=True, dark="#111", light="#fff")
-        return web.json_response({"enabled": True, "url": url, "qr": out.getvalue().decode()})
+        return web.json_response({"enabled": True, "url": url, "qr": out.getvalue().decode(), "firewall": await self._bg(firewall_hint, lan_address(), self.port)})
 
     async def remote_reset(self, request: web.Request) -> web.Response:
         self.a.settings.update({"remote": {"token": secrets.token_urlsafe(18)}})

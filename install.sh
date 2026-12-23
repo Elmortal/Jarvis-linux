@@ -55,7 +55,7 @@ ask() {
 if [ -n "$REMOVE" ]; then
   if [ -x "$VENV/bin/jarvis" ]; then "$VENV/bin/jarvis" quit >/dev/null 2>&1 || true; fi
   [ -L "$BIN/jarvis" ] && rm -f "$BIN/jarvis"
-  rm -rf "$VENV"
+  rm -rf "$VENV" "$APP/python"
   rm -f "$DESKTOP" "$ICON" "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/jarvis-linux.desktop"
   if [ -n "$PURGE" ]; then
     rm -rf "$APP" "${XDG_CONFIG_HOME:-$HOME/.config}/jarvis-linux" "${XDG_CACHE_HOME:-$HOME/.cache}/jarvis-linux"
@@ -236,6 +236,11 @@ if [ -n "$WANT" ]; then
       if ! $ROOT $CMD; then
         # Одно незнакомое имя отменяет всю команду, поэтому пробуем по одному
         for p in $WANT; do $ROOT ${CMD%"$WANT"} "$p" || note "Не поставился пакет $p. Что осталось сделать, покажет jarvis doctor."; done
+        if [ "$PM" = pacman ]; then
+          UPDATE='sudo pacman -Syu'
+          if have furros-update; then UPDATE=furros-update; fi
+          note "Если pacman не нашёл файлы на сервере, списки пакетов устарели: обновите систему ($UPDATE) и запустите установщик снова."
+        fi
       fi
     else
       note "Пропускаю. Что осталось сделать, покажет jarvis doctor."
@@ -272,18 +277,38 @@ fi
 
 mkdir -p "$APP" "$BIN"
 UV=''
+get_uv() {
+  if have uv; then UV=$(command -v uv); return 0; fi
+  fetch "https://github.com/astral-sh/uv/releases/latest/download/uv-$ARCH-unknown-linux-musl.tar.gz" "$TMP/uv.tar.gz" || return 1
+  tar -xzf "$TMP/uv.tar.gz" -C "$TMP" || return 1
+  UV=$(echo "$TMP"/uv-*/uv)
+}
+OWN=$APP/python  # свой Python лежит рядом с программой и удаляется вместе с ней
+export UV_PYTHON_INSTALL_DIR="$OWN" UV_PYTHON_PREFERENCE=only-managed
+
+# В этих системах Python меняет версию при обычном обновлении, и программа перестала бы запускаться
+ROLLING=''
+case $PM in pacman|xbps-install|emerge) ROLLING=1 ;; esac
+[ "$ID" != opensuse-tumbleweed ] || ROLLING=1
+
 if ! find_python; then
   say "Подходящего Python в системе нет, ставлю отдельный (программа uv, без прав администратора)"
-  if have uv; then UV=$(command -v uv); else
-    fetch "https://github.com/astral-sh/uv/releases/latest/download/uv-$ARCH-unknown-linux-musl.tar.gz" "$TMP/uv.tar.gz" \
-      || die "Не удалось скачать uv. Поставьте Python 3.9–3.14 с модулем venv и запустите установщик снова."
-    tar -xzf "$TMP/uv.tar.gz" -C "$TMP"
-    UV=$(echo "$TMP"/uv-*/uv)
+  get_uv || die "Не удалось скачать uv. Поставьте Python 3.9–3.14 с модулем venv и запустите установщик снова."
+elif [ -n "$ROLLING" ]; then
+  say "Ставлю отдельный Python, чтобы обновления системы не ломали Jarvis"
+  if get_uv && "$UV" python install 3.13; then
+    case $(readlink -f "$VENV/bin/python" 2>/dev/null) in "$(readlink -f "$OWN")"/*) ;; *) rm -rf "$VENV" ;; esac
+  else
+    note "Не получилось, беру системный. Если после обновления системы Jarvis не запустится, запустите установщик ещё раз."
+    UV=''
   fi
 fi
 
-# Окружение прошлой установки могло остаться от удалённой версии Python
-if [ -e "$VENV" ] && ! "$VENV/bin/python" -c 'import sys' >/dev/null 2>&1; then rm -rf "$VENV"; fi
+# Окружение прошлой установки могло остаться от другой версии Python
+# shellcheck disable=SC2016
+if [ -e "$VENV" ] && ! "$VENV/bin/python" -c 'import sys, os; sys.exit(not os.path.isdir(sys.argv[1] + "/lib/python%d.%d" % sys.version_info[:2]))' "$VENV" >/dev/null 2>&1; then
+  rm -rf "$VENV"
+fi
 if [ ! -e "$VENV" ]; then
   if [ -n "$UV" ]; then "$UV" venv --quiet --python '>=3.10,<3.15' "$VENV"; else "$PYTHON" -m venv "$VENV"; fi
 fi

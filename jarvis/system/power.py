@@ -65,7 +65,9 @@ def logout() -> None:
     elif de == "xfce":
         run("xfce4-session-logout", "--logout")
     elif de == "hyprland":
-        run("hyprctl", "dispatch", "exit")
+        from .windows import hypr
+
+        hypr("exit")
     elif de == "sway":
         run("swaymsg", "exit")
     elif de == "i3":
