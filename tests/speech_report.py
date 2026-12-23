@@ -13,7 +13,7 @@ import numpy as np
 
 from jarvis import config, demo, system
 from jarvis.engine import Assistant
-from jarvis.nlu import Phrase, split_wake
+from jarvis.nlu import Phrase
 from jarvis.voice import RATE, Recognizer, Speaker
 
 PHRASES = {
@@ -55,7 +55,7 @@ for model in ("vosk-small-ru", "gigaam-v3-ru"):
             text = rec.text(x)
             spent += time.perf_counter() - began
             length += len(x) / RATE
-            ok, rest = split_wake(text, a.wake_words())
+            ok, rest = a.addressed(text)
             got = " ".join(m.command.id for m in a.matcher.parse(Phrase.parse(rest if ok else text.split(" ", 1)[-1])))
             named += ok
             right += got == want

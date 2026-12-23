@@ -425,7 +425,8 @@ class Voice:
             return  # интерфейс собирает, как распознаётся имя у этого пользователя
         if echo and self._own_speech(text):
             return
-        woke, rest = split_wake(text, self.a.wake_words())
+        # Пока ассистент говорит, ждём точного имени: похожее слово могло прозвучать из колонок
+        woke, rest = split_wake(text, self.a.wake_words()) if echo else self.a.addressed(text)
         push = self.cfg("push_to_talk")
         if woke:
             if self._talking:

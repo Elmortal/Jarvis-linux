@@ -234,6 +234,35 @@ def split_wake(text: str, wake_words: list[str]) -> tuple[bool, str]:
     return False, text
 
 
+_SOUNDS = str.maketrans({
+    "ч": "ж", "ш": "ж", "щ": "ж", "е": "а", "э": "а", "я": "а", "ы": "и", "й": "и", "ф": "в", "з": "с", "ц": "с",
+    "ю": "у", "т": "д", "п": "б", "к": "г", "х": "г", "ь": None, "ъ": None,
+})
+
+
+def _sound(word: str) -> str:
+    """Как слово слышится: похожие звуки сводятся к одному, повторы убираются."""
+    return re.sub(r"(.)\1+", r"\1", word.lower().replace("ё", "е").replace("дж", "ж").translate(_SOUNDS))
+
+
+def like_wake(text: str, wake_words: list[str]) -> str | None:
+    """Первое слово отдалённо похоже на имя: «шервис», «джарлиз», «жарри». Возвращает остаток фразы.
+
+    Одного сходства мало: вызывающий принимает его, только если дальше идёт понятная команда.
+    """
+    tokens = tokenize(text)
+    if len(tokens) < 2 or len(tokens[0].word) < 4:
+        return None
+    heard = _sound(tokens[0].word)
+    for wake in wake_words:
+        name = _sound(wake)
+        # «д» вместо «дж» тоже бывает, но так начинаются обычные имена: Денис, Давид — поэтому строже
+        limit = len(name) // 2 if heard[:1] == name[0] else 2 if {heard[:1], name[0]} == {"ж", "д"} else -1
+        if len(name) >= 5 and distance(heard, name) <= limit:
+            return text[tokens[1].start:].strip()
+    return None
+
+
 # --- время и длительность ---------------------------------------------------
 
 _DUR = {

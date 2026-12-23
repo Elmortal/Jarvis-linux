@@ -25,7 +25,7 @@ from . import config, info
 from .actions import ACTIONS, human_time, resolve_expr
 from .ai import AI, speakable
 from .catalog import Catalog, Item
-from .nlu import Match, Matcher, Phrase, TemplateError, compile_template, name_score, split_wake
+from .nlu import Match, Matcher, Phrase, TemplateError, compile_template, like_wake, name_score, split_wake
 from .planner import Planner
 from .system import Fail, power
 
@@ -220,6 +220,16 @@ class Assistant:
         return [*self.settings.get("assistant.wake_words"), *(self.settings.get("assistant.heard_as") or [])]
 
     # --- поиск объектов
+
+    def addressed(self, text: str) -> tuple[bool, str]:
+        """Обратились ли к ассистенту, и что сказали после имени."""
+        woke, rest = split_wake(text, self.wake_words())
+        if woke:
+            return True, rest
+        rest = like_wake(text, self.wake_words())
+        if rest and self.matcher.parse(Phrase.parse(rest)):
+            return True, rest
+        return False, text
 
     def item(self, arg: str, *kinds: str) -> Item:
         """«app:firefox» из редактора или название голосом."""
