@@ -142,9 +142,18 @@ PY
   wait_for '[ "$(kwin desktop)" = "$WAS" ]' 10
 
   # Макросы, клавиши, буфер обмена и выбор устройства звука
-  # Klipper живёт внутри панели Plasma, здесь его загружает отдельная программа без окна
+  # Klipper живёт внутри панели Plasma, здесь его загружает отдельная программа. qml6 не подходит: он закрывается
+  # вместе со служебным окном буфера обмена
   printf 'import QtQml\nimport org.kde.plasma.private.clipboard\nQtObject { property var it: KlipperInterface {} }\n' > /tmp/klipper.qml
-  $(command -v qml6 || echo /usr/lib/qt6/bin/qml) -a widget /tmp/klipper.qml > /tmp/klipper.log 2>&1 &
+  /usr/bin/python3 - > /tmp/klipper.log 2>&1 <<'PY' &
+from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtWidgets import QApplication
+app = QApplication(["klipper"])
+app.setQuitOnLastWindowClosed(False)
+engine = QQmlApplicationEngine("/tmp/klipper.qml")
+print("код завершения:", app.exec(), flush=True)
+PY
+  wait_for 'busctl --user list | grep -q org.kde.klipper' 40
   foot sh -c 'read -r x; echo "$x" > /tmp/typed; read -r x; echo "$x" > /tmp/played; sleep 1' &
   sleep 3
   say "напечатай Привет, мир!"
