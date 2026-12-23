@@ -1,0 +1,111 @@
+name: Проверка
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.12", "3.14"]  # 3.9 проверяется в контейнере rockylinux:9
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+          allow-prereleases: true
+      - run: pip install -e '.[voice,dev]'
+      - run: pytest -q
+      - run: shellcheck install.sh
+      - run: node --check jarvis/web/app.js
+
+  install:
+    # Установщик целиком: системные пакеты, голос, модели и первая команда
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - ubuntu:22.04
+          - ubuntu:latest
+          - debian:12
+          - debian:stable
+          - fedora:latest
+          - archlinux:latest
+          - opensuse/tumbleweed
+          - opensuse/leap:16.0
+          - rockylinux:9
+          - ghcr.io/void-linux/void-glibc-full:latest
+          - alpine:latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Установка в ${{ matrix.image }}
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          set -o pipefail
+          docker run --rm -v "$PWD:/src:ro" "$IMAGE" sh /src/.github/workflows/install-test.sh 2>&1 | tee log
+      - name: Конец журнала в сводку
+        if: always()
+        run: |
+          text=$(tr '\r' '\n' < log | tail -n 45 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          echo "::${{ job.status == 'success' && 'notice' || 'error' }} title=${{ matrix.image }}::$text"
+
+  speech:
+    # Все голоса и обе модели распознавания: сколько команд понято
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -e '.[voice]'
+      - run: jarvis models install silero-vad vosk-small-ru gigaam-v3-ru piper-dmitri piper-ruslan piper-denis piper-irina
+      - run: |
+          set -o pipefail
+          python tests/speech_report.py 2>&1 | tee log
+      - if: always()
+        run: |
+          text=$(sed 's/%/%25/g' log | awk '{printf "%s%%0A", $0}')
+          echo "::notice title=Распознавание::$text"
+
+  desktop:
+    # Полная установка с окном и настоящий сеанс X11
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update -q && sudo apt-get install -yq xvfb openbox xterm wmctrl x11-utils xclip scrot desktop-file-utils  # библиотеки Qt ставит сам установщик
+      - run: |
+          set -o pipefail
+          bash .github/workflows/desktop-test.sh 2>&1 | tee log
+      - if: always()
+        run: |
+          text=$(tr '\r' '\n' < log | grep -v '━' | tail -n 40 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          echo "::${{ job.status == 'success' && 'notice' || 'error' }} title=Рабочий стол::$text"
+
+  wayland:
+    # Arch с пакетами как в FurrOS: настоящий сеанс Wayland, звук и команда голосом
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        desktop: [kde, sway]
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          set -o pipefail
+          sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0
+          sudo modprobe udmabuf || true
+          [ ! -e /dev/udmabuf ] || { sudo chmod 666 /dev/udmabuf; dev="--device /dev/udmabuf"; }
+          docker run --rm ${dev:-} --cap-add SYS_NICE --shm-size=1g --security-opt seccomp=unconfined --security-opt apparmor=unconfined -v "$PWD:/src:ro" archlinux:latest bash /src/.github/workflows/wayland-test.sh ${{ matrix.desktop }} 2>&1 | tee log
+      - if: always()
+        run: |
+          text=$(tr '\r' '\n' < log | grep -v '━\|^[a-z0-9-]*: [0-9]*%$' | grep . | tail -n 55 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          echo "::${{ job.status == 'success' && 'notice' || 'error' }} title=Wayland ${{ matrix.desktop }}::$text"
