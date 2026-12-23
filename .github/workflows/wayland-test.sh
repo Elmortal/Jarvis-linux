@@ -115,6 +115,18 @@ PY
   say "разверни окно"
   sleep 1
   kwin max
+  WAYLAND_DEBUG=1 foot --app-id=probe >/dev/null 2>/tmp/probe.log &
+  sleep 3
+  wc -l /tmp/probe.log > /tmp/diag
+  echo "=== START" >> /tmp/probe.log
+  busctl --user call org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component invokeShortcut s "Window Maximize" >> /tmp/diag 2>&1
+  sleep 2
+  grep -nE "wl_output|xdg_toplevel|xdg_surface|enter|frame" /tmp/probe.log | cut -c1-170 | grep -v "wl_registry" | head -45 >> /tmp/diag
+  echo ---- >> /tmp/diag
+  sed -n '/=== START/,$p' /tmp/probe.log | cut -c1-170 | head -40 >> /tmp/diag
+  echo "--- kwin" >> /tmp/diag; tail -n 15 /tmp/session.log >> /tmp/diag
+  busctl --user call org.kde.KWin /KWin org.kde.KWin supportInformation | sed 's/\\n/\n/g' | grep -iE "compositing|screen|geometry|scale|refresh|painter|maximi" | head -25 >> /tmp/diag
+  cat /tmp/diag; exit 1
   wait_for 'kwin max | grep -q "foot [^0N]"' 10
   ok "окно развёрнуто: $(kwin max)"
   say "сверни окно"
