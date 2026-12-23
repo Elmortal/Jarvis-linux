@@ -35,8 +35,9 @@ if [ "$1" = kde ]; then
   export XDG_CURRENT_DESKTOP=KDE WAYLAND_DISPLAY=wayland-5
   mkdir -p ~/.config
   printf '[Desktops]\nNumber=3\nRows=1\n' > ~/.config/kwinrc
-  # Видеокарты нет, рисует процессор: без отрисовки программы не подтверждают новый размер окна
-  KWIN_COMPOSE=Q kwin_wayland --virtual --width 1280 --height 800 --no-lockscreen --socket "$WAYLAND_DISPLAY" >/tmp/session.log 2>&1 &
+  # Видеокарты нет, рисует процессор через /dev/udmabuf: без отрисовки программы не подтверждают новый размер окна
+  [ -w /dev/udmabuf ] || { echo "✗ нет /dev/udmabuf, KWin не сможет рисовать"; ls -l /dev/udmabuf /dev/dri || true; exit 1; }
+  kwin_wayland --virtual --width 1280 --height 800 --no-lockscreen --socket "$WAYLAND_DISPLAY" >/tmp/session.log 2>&1 &
 else
   export XDG_CURRENT_DESKTOP=sway WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 WAYLAND_DISPLAY=wayland-1
   sway -c /dev/null >/tmp/session.log 2>&1 &
@@ -115,18 +116,6 @@ PY
   say "разверни окно"
   sleep 1
   kwin max
-  WAYLAND_DEBUG=1 foot --app-id=probe >/dev/null 2>/tmp/probe.log &
-  sleep 3
-  wc -l /tmp/probe.log > /tmp/diag
-  echo "=== START" >> /tmp/probe.log
-  busctl --user call org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component invokeShortcut s "Window Maximize" >> /tmp/diag 2>&1
-  sleep 2
-  grep -nE "wl_output|xdg_toplevel|xdg_surface|enter|frame" /tmp/probe.log | cut -c1-170 | grep -v "wl_registry" | head -45 >> /tmp/diag
-  echo ---- >> /tmp/diag
-  sed -n '/=== START/,$p' /tmp/probe.log | cut -c1-170 | head -40 >> /tmp/diag
-  echo "--- kwin" >> /tmp/diag; tail -n 15 /tmp/session.log >> /tmp/diag
-  busctl --user call org.kde.KWin /KWin org.kde.KWin supportInformation | sed 's/\\n/\n/g' | grep -iE "compositing|screen|geometry|scale|refresh|painter|maximi" | head -25 >> /tmp/diag
-  cat /tmp/diag; exit 1
   wait_for 'kwin max | grep -q "foot [^0N]"' 10
   ok "окно развёрнуто: $(kwin max)"
   say "сверни окно"
