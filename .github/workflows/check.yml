@@ -15,8 +15,8 @@ jobs:
       matrix:
         python: ["3.10", "3.12", "3.14"]  # 3.9 проверяется в контейнере rockylinux:9
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
           allow-prereleases: true
@@ -44,7 +44,7 @@ jobs:
           - ghcr.io/void-linux/void-glibc-full:latest
           - alpine:latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Установка в ${{ matrix.image }}
         env:
           IMAGE: ${{ matrix.image }}
@@ -54,5 +54,23 @@ jobs:
       - name: Конец журнала в сводку
         if: always()
         run: |
-          text=$(tail -c 3500 log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          text=$(tr '\r' '\n' < log | tail -n 45 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
           echo "::${{ job.status == 'success' && 'notice' || 'error' }} title=${{ matrix.image }}::$text"
+
+  speech:
+    # Все голоса и обе модели распознавания: сколько команд понято
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -e '.[voice]'
+      - run: jarvis models install silero-vad vosk-small-ru gigaam-v3-ru piper-dmitri piper-ruslan piper-denis piper-irina
+      - run: |
+          set -o pipefail
+          python tests/speech_report.py 2>&1 | tee log
+      - if: always()
+        run: |
+          text=$(sed 's/%/%25/g' log | awk '{printf "%s%%0A", $0}')
+          echo "::notice title=Распознавание::$text"
