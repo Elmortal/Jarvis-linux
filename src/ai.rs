@@ -121,13 +121,13 @@ impl Access {
     pub fn new(id: &str, key: &str, custom: &str) -> Res<Access> {
         let Some(provider) = provider(id) else { return fail("Неизвестный сервис ИИ") };
         if provider.key && key.trim().is_empty() {
-            return fail(format!("Для {} нужен ключ. Впишите его в настройках ИИ", provider.title));
+            return fail(format!("Для {} нужен ключ. Впишите его в разделе «Подключения»", provider.title));
         }
         // Свой адрес действует только для локальных серверов, чтобы ключ не ушёл не туда
         let custom = custom.trim().trim_end_matches('/');
         let url = if matches!(id, "custom" | "ollama") && !custom.is_empty() { custom } else { provider.url };
         if url.is_empty() {
-            return fail("Укажите адрес сервера ИИ в настройках");
+            return fail("Укажите адрес сервера ИИ в разделе «Подключения»");
         }
         Ok(Access { provider, url: url.into(), key: key.trim().into() })
     }
@@ -259,7 +259,7 @@ impl Ai {
         if names.is_empty() && access.provider.id == "ollama" {
             return fail("В Ollama нет моделей. Скачайте любую с сайта ollama.com, например командой: ollama pull qwen3");
         }
-        access.suggest(&names).ok_or_else(|| Fail("Выберите модель в настройках ИИ".into()))
+        access.suggest(&names).ok_or_else(|| Fail("Выберите модель в разделе «Подключения»".into()))
     }
 
     // --- разговор
@@ -448,7 +448,7 @@ fn refusal(status: u16, detail: &str) -> String {
         400 if detail.contains("API key") => return "Ключ не подошёл. Проверьте, что он скопирован целиком".into(),
         402 => "На счёте сервиса ИИ закончились деньги".into(),
         403 => "Сервис ИИ отказал в доступе. Возможно, он не работает в вашей стране".into(),
-        404 => "Такой модели нет. Выберите другую в настройках ИИ".into(),
+        404 => "Такой модели нет. Выберите другую в разделе «Подключения»".into(),
         429 => "Лимит запросов к ИИ исчерпан. Подождите или смените модель".into(),
         500.. => "Сервис ИИ временно недоступен".into(),
         _ => format!("ИИ отклонил запрос ({status})"),

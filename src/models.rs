@@ -35,11 +35,11 @@ pub const MODELS: &[Model] = &[
         url: "asr-models/silero_vad.onnx", sha256: "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
     },
     Model {
-        id: "vosk-small-ru", kind: "stt", title: "Быстрая", note: "24 МБ, для слабых компьютеров; имя и редкие слова слышит хуже", bytes: 24_110_855,
+        id: "vosk-small-ru", kind: "stt", title: "Быстрая", note: "Для слабых компьютеров; имя и редкие слова слышит хуже", bytes: 24_110_855,
         url: "asr-models/sherpa-onnx-streaming-zipformer-small-ru-vosk-int8-2025-08-16.tar.bz2", sha256: "6ba68a01ff3c5445aaf2d61e9b97b026f1149dcc9049d11af3f44f55176341d8",
     },
     Model {
-        id: "gigaam-v3-ru", kind: "stt", title: "Точная", note: "163 МБ, понимает заметно лучше; нужны 4 ядра и 4 ГБ памяти", bytes: 163_286_197,
+        id: "gigaam-v3-ru", kind: "stt", title: "Точная", note: "Понимает заметно лучше; нужны 4 ядра и 4 ГБ памяти", bytes: 163_286_197,
         url: "asr-models/sherpa-onnx-nemo-ctc-giga-am-v3-russian-2025-12-16.tar.bz2", sha256: "e1291d704460cab4a01716081170c86c12f6b15338a1534f71cc5956922adb52",
     },
     Model {

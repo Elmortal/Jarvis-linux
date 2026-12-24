@@ -21,6 +21,8 @@ pub struct Device {
     pub title: String,
     state: String,
     unit: String,
+    /// Яркость, положение, громкость в процентах или заданная температура.
+    level: Option<i64>,
 }
 
 impl Device {
@@ -31,8 +33,34 @@ impl Device {
     fn read(raw: &Json) -> Option<Device> {
         let id = raw["entity_id"].as_str()?.to_string();
         let title = raw["attributes"]["friendly_name"].as_str()?.trim().to_string();
-        let it = Device { state: raw["state"].as_str().unwrap_or_default().into(), unit: raw["attributes"]["unit_of_measurement"].as_str().unwrap_or_default().into(), id, title };
+        let about = &raw["attributes"];
+        let level = match id.split('.').next().unwrap_or_default() {
+            // У выключенной лампы яркости нет, но задать её можно
+            "light" if about["supported_color_modes"].as_array().is_some_and(|m| m.iter().any(|m| m != "onoff")) => Some(about["brightness"].as_f64().unwrap_or(0.0) / 2.55),
+            "cover" => about["current_position"].as_f64(),
+            "fan" => about["percentage"].as_f64(),
+            "humidifier" => about["humidity"].as_f64(),
+            "climate" => about["temperature"].as_f64(),
+            "media_player" => about["volume_level"].as_f64().map(|v| v * 100.0),
+            _ => None,
+        };
+        let it = Device {
+            state: raw["state"].as_str().unwrap_or_default().into(),
+            unit: about["unit_of_measurement"].as_str().unwrap_or_default().into(),
+            level: level.map(|v| v.round() as i64),
+            id,
+            title,
+        };
         (KINDS.contains(&it.kind()) && !it.title.is_empty()).then_some(it)
+    }
+
+    /// Включено ли; `None` — у устройства нет такого состояния или с ним нет связи.
+    fn on(&self) -> Option<bool> {
+        match (self.kind(), self.state.as_str()) {
+            ("sensor" | "binary_sensor" | "scene" | "script", _) | (_, "unavailable" | "unknown" | "") => None,
+            (_, "off" | "closed" | "closing" | "locked" | "docked" | "returning" | "standby") => Some(false),
+            _ => Some(true),
+        }
     }
 
     fn shown(&self) -> String {
@@ -46,6 +74,16 @@ impl Device {
             "locked" => "заперто",
             "unlocked" => "отперто",
             "unavailable" | "unknown" => "нет связи",
+            "heat" => "греет",
+            "cool" => "охлаждает",
+            "auto" | "heat_cool" => "автоматически",
+            "playing" => "играет",
+            "paused" => "на паузе",
+            "idle" | "standby" => "ждёт",
+            "cleaning" => "убирает",
+            "docked" => "на базе",
+            "returning" => "едет на базу",
+            _ if matches!(self.kind(), "scene" | "script") => "", // там время последнего запуска
             other => return format!("{} {}", other.replace('.', ","), self.unit).trim().into(),
         };
         word.into()
@@ -90,14 +128,8 @@ impl Home {
 
     pub fn refresh(&self) -> Res<Vec<Device>> {
         let found = if demo() {
-            let one = |id: &str, title: &str, state: &str, unit: &str| Device { id: id.into(), title: title.into(), state: state.into(), unit: unit.into() };
-            vec![
-                one("light.hall", "Свет в гостиной", "on", ""),
-                one("light.lamp", "Настольная лампа", "off", ""),
-                one("cover.curtain", "Шторы", "open", ""),
-                one("scene.movie", "Кино", "", ""),
-                one("sensor.t", "Температура в спальне", "21.5", "°C"),
-            ]
+            let shown = self.devices.lock().unwrap().1.clone();
+            if shown.is_empty() { samples() } else { shown }
         } else {
             let mut found: Vec<Device> = self.call("states", None)?.as_array().into_iter().flatten().filter_map(Device::read).collect();
             found.sort_by(|a, b| a.title.cmp(&b.title));
@@ -139,9 +171,26 @@ impl Home {
         found.cloned().ok_or_else(|| Fail(format!("В умном доме нет устройства «{name}»")))
     }
 
+    /// В показе устройств нет, но переключатели должны откликаться.
+    fn pretend(&self, device: &Device, service: &str, data: &Json) {
+        let mut devices = self.devices.lock().unwrap();
+        let Some(it) = devices.1.iter_mut().find(|d| d.id == device.id) else { return };
+        let number = ["brightness_pct", "position", "percentage", "temperature"].iter().find_map(|k| data[*k].as_i64());
+        it.level = number.or(it.level);
+        it.state = match service.rsplit('/').next().unwrap_or_default() {
+            "turn_on" => "on",
+            "turn_off" => "off",
+            "open_cover" => "open",
+            "close_cover" => "closed",
+            _ => return,
+        }
+        .into();
+    }
+
     fn service(&self, device: &Device, service: &str, mut data: Json) -> Res<()> {
         if demo() {
             demo_note(format!("умный дом: {service} {} {data}", device.id));
+            self.pretend(device, service, &data);
             return Ok(());
         }
         data["entity_id"] = device.id.as_str().into();
@@ -187,8 +236,25 @@ impl Home {
     }
 
     pub fn public(&self) -> Res<Json> {
-        Ok(self.refresh()?.iter().map(|d| json!({"id": d.id, "title": d.title, "kind": d.kind(), "state": d.shown()})).collect())
+        Ok(self.refresh()?.iter().map(|d| json!({"id": d.id, "title": d.title, "kind": d.kind(), "state": d.shown(), "on": d.on(), "level": d.level})).collect())
     }
+}
+
+fn samples() -> Vec<Device> {
+    [
+        ("light.hall", "Свет в гостиной", "on", "", Some(80)),
+        ("light.lamp", "Настольная лампа", "off", "", Some(35)),
+        ("switch.kettle", "Чайник", "off", "", None),
+        ("cover.curtain", "Шторы", "open", "", Some(100)),
+        ("climate.bedroom", "Батарея в спальне", "heat", "", Some(22)),
+        ("scene.movie", "Кино", "", "", None),
+        ("scene.night", "Спокойной ночи", "", "", None),
+        ("sensor.t", "Температура в спальне", "21.5", "°C", None),
+        ("sensor.h", "Влажность в спальне", "41", "%", None),
+        ("binary_sensor.door", "Входная дверь", "off", "", None),
+    ]
+    .map(|(id, title, state, unit, level)| Device { id: id.into(), title: title.into(), state: state.into(), unit: unit.into(), level })
+    .into()
 }
 
 #[cfg(test)]
@@ -222,5 +288,18 @@ mod tests {
         assert!(asked[0].starts_with("GET /api/states ") && asked[0].contains("Bearer"));
         assert!(asked[1].starts_with("POST /api/services/light/turn_on ") && asked[1].contains("\"brightness_pct\":40") && asked[1].contains("light.a"));
         assert_eq!(home.devices.lock().unwrap().1.len(), 1);
+    }
+
+    #[test]
+    fn device_levels() {
+        let read = |raw: Json| Device::read(&raw).unwrap();
+        let lamp = read(json!({"entity_id": "light.a", "state": "on", "attributes": {"friendly_name": "Лампа", "brightness": 128, "supported_color_modes": ["brightness"]}}));
+        assert_eq!((lamp.on(), lamp.level), (Some(true), Some(50)));
+        let plain = read(json!({"entity_id": "light.b", "state": "off", "attributes": {"friendly_name": "Лампа", "supported_color_modes": ["onoff"]}}));
+        assert_eq!((plain.on(), plain.level), (Some(false), None));
+        let scene = read(json!({"entity_id": "scene.c", "state": "2026-12-23T10:00:00", "attributes": {"friendly_name": "Кино"}}));
+        assert_eq!((scene.on(), scene.shown().as_str()), (None, ""));
+        let lost = read(json!({"entity_id": "switch.d", "state": "unavailable", "attributes": {"friendly_name": "Розетка"}}));
+        assert_eq!(lost.on(), None);
     }
 }

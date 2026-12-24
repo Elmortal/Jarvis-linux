@@ -202,7 +202,7 @@ Window {
     height: 820
     minimumWidth: 420
     minimumHeight: 560
-    color: "#0f1115"
+    color: "#0f131d"
     visible: true
 
     WebEngineProfile {
@@ -213,7 +213,7 @@ Window {
     WebEngineView {
         anchors.fill: parent
         profile: own
-        backgroundColor: "#0f1115"
+        backgroundColor: "#0f131d"
         url: ADDRESS
         onNewWindowRequested: function(request) { Qt.openUrlExternally(request.requestedUrl) }
         onNavigationRequested: function(request) {

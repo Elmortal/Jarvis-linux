@@ -327,7 +327,7 @@ impl Voice {
             let (result, pause) = if self.ready() {
                 (self.capture_once(pieces), 5)
             } else {
-                (fail("Не скачана модель распознавания. Скачайте её в разделе «Голос»"), 1)
+                (fail("Не скачана модель распознавания. Скачайте её в настройках голоса"), 1)
             };
             if let Err(e) = result {
                 self.set("error", &e.0);
@@ -593,7 +593,7 @@ impl Voice {
         let mut slot = self.speaker.lock().unwrap();
         if slot.as_ref().is_none_or(|s| s.model != model) {
             if !models::installed(&model) {
-                return fail("Не скачан голос. Выберите его в разделе «Голос»");
+                return fail("Не скачан голос. Выберите его в настройках голоса");
             }
             *slot = None;
             *slot = Some(Speaker::new(&model)?);

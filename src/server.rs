@@ -23,7 +23,7 @@ use crate::models::{self, ENGINE_ID};
 use crate::nlu::{Phrase, compile_template};
 use crate::planner::{new_id, now, parse_iso};
 use crate::sys::{Fail, demo, distro, env, fail, quiet, thread, url_decode};
-use crate::{autostart, doctor, info, ws};
+use crate::{autostart, doctor, info, obs, ws};
 
 const COOKIE: &str = "jarvis";
 /// Что доступно телефону.
@@ -42,12 +42,21 @@ const FILES: &[(&str, &str, &[u8])] = files! {
     "index.html": "text/html; charset=utf-8",
     "remote.html": "text/html; charset=utf-8",
     "app.js": "text/javascript; charset=utf-8",
+    "ui.js": "text/javascript; charset=utf-8",
+    "ring.js": "text/javascript; charset=utf-8",
+    "home.js": "text/javascript; charset=utf-8",
+    "links.js": "text/javascript; charset=utf-8",
+    "auto.js": "text/javascript; charset=utf-8",
+    "things.js": "text/javascript; charset=utf-8",
+    "settings.js": "text/javascript; charset=utf-8",
     "app.css": "text/css; charset=utf-8",
     "icons.svg": "image/svg+xml",
     "icon.svg": "image/svg+xml",
     "LICENSES.txt": "text/plain; charset=utf-8",
     "fonts/onest-cyrillic-wght-normal.woff2": "font/woff2",
     "fonts/onest-latin-wght-normal.woff2": "font/woff2",
+    "fonts/unbounded-cyrillic-wght-normal.woff2": "font/woff2",
+    "fonts/unbounded-latin-wght-normal.woff2": "font/woff2",
 };
 
 // --- запрос и ответ ---------------------------------------------------------
@@ -665,6 +674,7 @@ impl Server {
             }
 
             // --- ИИ
+            ("GET", ["ai", "models"]) if demo() && a.settings.text("ai.base_url").is_empty() => Ok(json!({"suggest": "demo", "items": ["demo"]}).into()),
             ("GET", ["ai", "models"]) => {
                 let access = a.ai.access()?;
                 let items = access.models()?;
@@ -685,6 +695,7 @@ impl Server {
             }
 
             // --- умный дом
+            ("GET", ["obs"]) => Ok(obs::check(&a.settings)?.into()),
             ("GET", ["home"]) => Ok(json!({"items": a.home.public()?}).into()),
             ("POST", ["home", id]) => {
                 let data = request.json()?;
@@ -1015,6 +1026,8 @@ impl Server {
         let (key, chosen, url) = (optional(data, "key", 1000), optional(data, "provider", 40), optional(data, "url", 400));
         let found = if chosen.is_empty() { guess(&key) } else { provider(&chosen) };
         let Some(found) = found else { return Err(Refuse(409, "Не узнал сервис по ключу. Выберите его из списка".into())) };
+        // Без ключа — вернуться к сервису, ключ которого уже сохранён
+        let key = if key.is_empty() { self.a.settings.get("ai.keys")[found.id].as_str().unwrap_or_default().into() } else { key };
         if key.is_empty() && found.key {
             return Err(Refuse(409, "Вставьте ключ".into()));
         }

@@ -37,7 +37,7 @@ impl Obs {
         obs.0.send(&json!({"op": 1, "d": data}).to_string()).map_err(silent)?;
         match obs.receive() {
             Ok(Some(reply)) if reply["op"] == 2 => Ok(obs),
-            _ => fail("OBS не приняла пароль. Проверьте его в настройках ассистента"),
+            _ => fail("OBS не приняла пароль. Проверьте его в разделе «Подключения»"),
         }
     }
 
@@ -60,6 +60,18 @@ impl Obs {
             });
         }
     }
+}
+
+/// Проверка из раздела «Подключения»: версия и сцены.
+pub fn check(settings: &Settings) -> Res<Json> {
+    if demo() {
+        return Ok(json!({"version": "31.0.0", "scenes": ["Игра", "Камера", "Перерыв"]}));
+    }
+    let mut obs = Obs::login(&settings.text("obs.host"), settings.number("obs.port") as u16, &settings.text("obs.password"))?;
+    let version = obs.call("GetVersion", json!({}))?["obsVersion"].clone();
+    let list = obs.call("GetSceneList", json!({}))?;
+    let scenes: Vec<&Json> = list["scenes"].as_array().into_iter().flatten().map(|s| &s["sceneName"]).collect();
+    Ok(json!({"version": version, "scenes": scenes}))
 }
 
 pub fn command(settings: &Settings, name: &str, arg: &str) -> Res<Option<String>> {

@@ -293,7 +293,7 @@ fn load() -> Result<Api, String> {
 fn api() -> Res<&'static Api> {
     static API: LazyLock<Result<Api, String>> = LazyLock::new(load);
     if !ready() {
-        return fail(if models::ENGINE.is_some() { "Не скачан движок речи. Скачайте его в разделе «Голос»" } else { "Для этого процессора движка речи нет" });
+        return fail(if models::ENGINE.is_some() { "Не скачан движок речи. Скачайте его в настройках голоса" } else { "Для этого процессора движка речи нет" });
     }
     API.as_ref().map_err(|e| Fail(format!("Движок речи не загрузился: {e}")))
 }

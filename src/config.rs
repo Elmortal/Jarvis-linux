@@ -83,7 +83,7 @@ pub fn defaults() -> Value {
             "confirm_power": true,
             "proxy": "", // для ИИ, погоды и загрузок; пусто — из окружения
         },
-        "appearance": {"theme": "dark", "accent": "#e8b04a", "background": "", "background_dim": 0.6},
+        "appearance": {"theme": "dark", "accent": "#ffb454", "background": "", "background_dim": 0.6},
         "clipboard": {"enabled": true, "keep": false, "limit": 100}, // keep — помнить историю после перезапуска
         "sound": {"names": {}}, // {"id устройства": "как его называют"}
         "remote": {"enabled": false, "port": 8765, "token": ""},
