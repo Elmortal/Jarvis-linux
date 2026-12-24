@@ -191,6 +191,8 @@ pub struct Voice {
     pub training: AtomicBool,
     /// До какого времени принимаем команду без имени.
     window: Mutex<Option<Instant>>,
+    /// Ассистента позвали явно: на непонятное нужно ответить, а не промолчать, как после обычного разговора.
+    asked: AtomicBool,
     speech: Mutex<VecDeque<Said>>,
     new_speech: Condvar,
     talking: AtomicBool,
@@ -219,6 +221,7 @@ impl Voice {
             reload: AtomicBool::default(),
             training: AtomicBool::default(),
             window: Mutex::default(),
+            asked: AtomicBool::new(false),
             speech: Mutex::default(),
             new_speech: Condvar::new(),
             talking: AtomicBool::default(),
@@ -274,6 +277,7 @@ impl Voice {
     pub fn listen_once(&self) {
         self.silence();
         *self.window.lock().unwrap() = Some(Instant::now() + Duration::from_secs(9));
+        self.asked.store(true, Relaxed);
         self.chime("wake");
         self.set("listening", "");
     }
@@ -503,13 +507,14 @@ impl Voice {
             }
             if rest.is_empty() {
                 *self.window.lock().unwrap() = Some(Instant::now() + Duration::from_secs(7));
+                self.asked.store(true, Relaxed);
                 self.chime("wake");
                 self.set("listening", "");
                 return;
             }
             self.command(rest, "voice");
         } else if open && !echo {
-            self.command(text.into(), if self.flag("push_to_talk") { "voice" } else { "follow" });
+            self.command(text.into(), if self.asked.load(Relaxed) || self.flag("push_to_talk") { "voice" } else { "follow" });
         }
     }
 
@@ -528,6 +533,7 @@ impl Voice {
             if seconds > 0.0 && !me.flag("push_to_talk") {
                 let span = Duration::from_secs_f64(seconds.min(60.0));
                 *me.window.lock().unwrap() = Some(Instant::now() + span);
+                me.asked.store(false, Relaxed);
                 me.set("listening", "");
                 me.stop.wait(span);
                 if !me.open() && me.state.lock().unwrap().name == "listening" {
