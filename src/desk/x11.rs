@@ -1,9 +1,11 @@
 //! Общее для всего, что работает через X-сервер.
 
 use std::sync::Mutex;
+use std::time::Duration;
 
-use x11rb::connection::Connection;
+use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::xproto::{AtomEnum, ClientMessageEvent, ConnectionExt, EventMask, Window};
+use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
 
 use crate::sys::{Fail, Res, fail};
@@ -17,6 +19,18 @@ pub struct Display {
 
 pub fn problem(e: impl std::fmt::Display) -> Fail {
     Fail(format!("X-сервер не ответил: {e}"))
+}
+
+const KEY_DOWN: u8 = 2;
+const KEY_UP: u8 = 3;
+
+fn keysym(c: char) -> u32 {
+    match (c, u32::from(c)) {
+        ('\n', _) => 0xff0d,
+        ('\t', _) => 0xff09,
+        (_, code @ (0x20..=0x7e | 0xa0..=0xff)) => code,
+        (_, code) => 0x0100_0000 | code,
+    }
 }
 
 impl Display {
@@ -79,6 +93,76 @@ impl Display {
     }
 
     /// Ждёт, пока сервер обработает отправленное.
+    /// Коды клавиш, за которыми ничего не закреплено.
+    fn free_keys(&self) -> Res<Vec<u8>> {
+        let setup = self.conn.setup();
+        let first = setup.min_keycode;
+        let map = self.conn.get_keyboard_mapping(first, setup.max_keycode - first + 1).map_err(problem)?.reply().map_err(problem)?;
+        let keys = map.keysyms.chunks(usize::from(map.keysyms_per_keycode).max(1)).zip(first..);
+        Ok(keys.filter(|(signs, _)| signs.iter().all(|s| *s == 0)).map(|(_, key)| key).collect())
+    }
+
+    pub fn can_type(&self) -> bool {
+        self.conn.extension_information("XTEST").is_ok_and(|e| e.is_some()) && self.free_keys().is_ok_and(|keys| keys.len() >= 4)
+    }
+
+    /// Печатает текст при любой раскладке: закрепляет нужные знаки за свободными клавишами и нажимает их.
+    /// Знаки закрепляются пачкой: если менять их перед каждой буквой, программы не успевают и теряют буквы.
+    pub fn type_text(&self, text: &str) -> Res<()> {
+        let free = self.free_keys()?;
+        let assign = |key: u8, sign: u32| self.conn.change_keyboard_mapping(1, key, 2, &[sign, sign]).map(drop).map_err(problem);
+        let press = |kind: u8, key: u8| self.conn.xtest_fake_input(kind, key, 0, self.root, 0, 0, 0).map(drop).map_err(problem);
+        let settle = || std::thread::sleep(Duration::from_millis(120));
+
+        // Клавиши, которыми вызвали команду, могут быть ещё зажаты: с ними вместо букв вышли бы сочетания
+        let down = self.conn.query_keymap().map_err(problem)?.reply().map_err(problem)?.keys;
+        let mods = self.conn.get_modifier_mapping().map_err(problem)?.reply().map_err(problem)?.keycodes;
+        for key in mods.into_iter().filter(|k| *k > 0 && down[usize::from(k / 8)] >> (k % 8) & 1 == 1) {
+            press(KEY_UP, key)?;
+        }
+
+        let mut left: &[char] = &text.chars().filter(|c| *c != '\r').collect::<Vec<_>>();
+        let mut used = 0;
+        let mut result = Ok(());
+        while !left.is_empty() && result.is_ok() {
+            let mut signs: Vec<char> = Vec::new();
+            let mut take = 0;
+            for c in left {
+                if !signs.contains(c) {
+                    if signs.len() == free.len() {
+                        break;
+                    }
+                    signs.push(*c);
+                }
+                take += 1;
+            }
+            let (now, later) = left.split_at(take);
+            left = later;
+            used = used.max(signs.len());
+            result = (|| {
+                for (key, sign) in free.iter().zip(&signs) {
+                    assign(*key, keysym(*sign))?;
+                }
+                self.sync()?;
+                settle();
+                for c in now {
+                    let key = free[signs.iter().position(|s| s == c).unwrap_or_default()];
+                    press(KEY_DOWN, key)?;
+                    press(KEY_UP, key)?;
+                    self.sync()?;
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                settle();
+                Ok(())
+            })();
+        }
+        for key in &free[..used] {
+            assign(*key, 0)?;
+        }
+        self.sync()?;
+        result
+    }
+
     pub fn sync(&self) -> Res<()> {
         self.conn.get_input_focus().map_err(problem)?.reply().map_err(problem).map(drop)
     }

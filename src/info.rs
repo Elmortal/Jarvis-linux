@@ -12,6 +12,7 @@ use serde_json::{Value as Json, json};
 
 use crate::money::{CURRENCIES, currency};
 use crate::net::Request;
+use crate::nlu::low;
 use crate::sys::{Fail, Res, demo, fail, home, url_encode};
 
 static CACHE: LazyLock<Mutex<HashMap<String, (Instant, String)>>> = LazyLock::new(Mutex::default);
@@ -102,15 +103,21 @@ fn city_variants(city: &str) -> Vec<String> {
     out
 }
 
+/// Из найденного берём самый большой город с точно таким названием: на «Москве» сервер предлагает и посёлок Москверо.
+fn biggest(found: &[(String, Json)]) -> Option<Json> {
+    let all = || found.iter().flat_map(|(name, places)| places.as_array().into_iter().flatten().map(move |p| (low(name), p)));
+    let people = |p: &Json| p["population"].as_i64().unwrap_or(0);
+    let exact = all().filter(|(name, p)| p["name"].as_str().is_some_and(|n| low(n) == *name)).max_by_key(|(_, p)| people(p));
+    exact.or_else(|| all().next()).map(|(_, p)| p.clone())
+}
+
 fn place(city: &str) -> Res<Json> {
+    let mut found = Vec::new();
     for name in city_variants(city) {
-        let url = format!("https://geocoding-api.open-meteo.com/v1/search?name={}&count=1&language=ru", url_encode(&name));
-        let found = fetch_json(&url, 86400)?;
-        if let Some(place) = found["results"].get(0) {
-            return Ok(place.clone());
-        }
+        let url = format!("https://geocoding-api.open-meteo.com/v1/search?name={}&count=10&language=ru", url_encode(&name));
+        found.push((name, fetch_json(&url, 86400)?["results"].take()));
     }
-    fail(format!("Не нашёл город {city}"))
+    biggest(&found).ok_or_else(|| Fail(format!("Не нашёл город {city}")))
 }
 
 /// Погода: `day` — сегодня, завтра или послезавтра. Готовая фраза — в поле `text`.
@@ -495,6 +502,16 @@ pub fn lan_address() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn city_in_any_case() {
+        let place = |name: &str, people: i64| json!({"name": name, "population": people});
+        let found = [("Москве".to_string(), json!([place("Москверо", 90)])), ("Москва".to_string(), json!([place("Москва", 25_000), place("Москва", 10_381_222)])), ("Москв".to_string(), Json::Null)];
+        assert_eq!(biggest(&found).unwrap()["population"], 10_381_222);
+        assert_eq!(biggest(&found[..1]).unwrap()["name"], "Москверо");
+        assert!(biggest(&found[2..]).is_none());
+        assert_eq!(city_variants("Твери")[1..], ["Твера", "Твер", "Тверь", "Тверя"]);
+    }
 
     #[test]
     fn words_and_numbers() {

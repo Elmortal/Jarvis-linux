@@ -402,8 +402,11 @@ pub fn type_text(text: &str) -> Res<()> {
         return Ok(());
     }
     let long = Duration::from_secs(60);
-    if x11() && has("xdotool") {
-        return run_with(&["xdotool", "type", "--clearmodifiers", "--delay", "8", "--", text], None, long).map(drop);
+    if x11()
+        && let Ok(display) = Display::open()
+        && display.can_type()
+    {
+        return display.type_text(text);
     }
     if method() == "kwin" && matches!(&*lock(), Some(Device::Kwin(kwin)) if kwin.can_type()) {
         return with(|dev| if let Device::Kwin(kwin) = dev { kwin.text(text) } else { Ok(()) });
