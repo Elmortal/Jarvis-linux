@@ -176,7 +176,11 @@ impl Home {
         let mut devices = self.devices.lock().unwrap();
         let Some(it) = devices.1.iter_mut().find(|d| d.id == device.id) else { return };
         let number = ["brightness_pct", "position", "percentage", "temperature"].iter().find_map(|k| data[*k].as_i64());
-        it.level = number.or(it.level);
+        it.level = match service {
+            "cover/open_cover" => Some(100),
+            "cover/close_cover" => Some(0),
+            _ => number.or(it.level),
+        };
         it.state = match service.rsplit('/').next().unwrap_or_default() {
             "turn_on" => "on",
             "turn_off" => "off",
