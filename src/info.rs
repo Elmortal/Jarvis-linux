@@ -403,7 +403,7 @@ pub fn disk_report(root: &Path, budget: Duration) -> (Vec<(PathBuf, u64)>, bool)
             sizes.push((entry.path(), bytes));
         }
     }
-    sizes.sort_by(|a, b| b.1.cmp(&a.1));
+    sizes.sort_by_key(|s| std::cmp::Reverse(s.1));
     sizes.truncate(12);
     (sizes, complete)
 }

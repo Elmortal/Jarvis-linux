@@ -501,7 +501,24 @@ impl Cx<'_> {
         if self.a.ai.enabled() {
             return self.ask_ai(text);
         }
+        if let Some(name) = self.unknown_name(phrase) {
+            return fail(format!("Не нашёл «{name}». Своё название программе можно дать в разделе «Программы»"));
+        }
         fail(choice(&["Не понял команду", "Такого я пока не умею", "Повторите, пожалуйста"]))
+    }
+
+    /// Что открыть или закрыть просили, но такого нет: «открой гимп и блендер» → «блендер».
+    fn unknown_name(&self, phrase: &Phrase) -> Option<String> {
+        const VERBS: [&str; 6] = ["открой", "открыть", "запусти", "запустить", "закрой", "закрыть"];
+        let text = phrase.joined();
+        let mut opening = false;
+        text.split(" и ").find_map(|part| {
+            let (verb, rest) = part.split_once(' ').unwrap_or((part, ""));
+            let name = if VERBS.contains(&verb) { rest } else { part };
+            opening |= VERBS.contains(&verb);
+            let known = || self.a.catalog.find(name, &Kind::ALL).is_some() || !self.a.book().matcher.parse(&Phrase::parse(part)).is_empty();
+            (opening && !name.is_empty() && !known()).then(|| name.to_string())
+        })
     }
 
     fn run(&self, matches: Vec<Match>, confirmed: bool) -> Res<()> {

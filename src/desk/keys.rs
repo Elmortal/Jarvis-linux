@@ -217,7 +217,7 @@ impl Uinput {
 
 enum Device {
     Uinput(Uinput),
-    XTest(Display),
+    XTest(Box<Display>),
     Kwin(FakeInput),
 }
 
@@ -323,7 +323,7 @@ fn with(act: impl Fn(&mut Device) -> Io<()>) -> Res<()> {
             let made = match method_of(&mut device) {
                 "kwin" => Ok(None), // соединение с KWin уже открыто проверкой
                 "uinput" => Uinput::open(false).map(|d| Some(Device::Uinput(d))).map_err(|e| Fail(e.to_string())),
-                "xtest" => Display::open().map(|d| Some(Device::XTest(d))),
+                "xtest" => Display::open().map(|d| Some(Device::XTest(Box::new(d)))),
                 _ => return fail("Нет доступа к виртуальной клавиатуре. Выполните «jarvis setup-keys» и войдите в систему заново"),
             };
             if let Some(new) = made.map_err(|e| Fail(format!("Не удалось создать виртуальную клавиатуру: {e}")))? {

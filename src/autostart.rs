@@ -7,10 +7,13 @@ use crate::sys::{Fail, Res, desktop, distro, env, fail, has, home, join, quote};
 
 pub const ENTRY: &str = "jarvis-linux.desktop";
 
+/// Файл настроек и строка для него.
+type Place = (&'static str, &'static str);
+
 /// Окружение, куда вписать запуск вместе с сеансом, и куда — клавишу «Говорить».
 /// Эти окружения не читают ~/.config/autostart. Super+J в большинстве из них уже занята.
 #[rustfmt::skip]
-const MANUAL: &[(&str, (&str, &str), (&str, &str))] = &[
+const MANUAL: &[(&str, Place, Place)] = &[
     ("hyprland", ("~/.config/hypr/hyprland.conf", "exec-once = {cmd}"), ("~/.config/hypr/hyprland.conf", "bind = SUPER, Z, exec, {cmd}")),
     ("hyprland-lua", ("~/.config/hypr/hyprland.lua", r#"hl.on("hyprland.start", function() hl.exec_cmd({quoted}) end)"#),
         ("~/.config/hypr/hyprland.lua", r#"hl.bind("SUPER + Z", hl.dsp.exec_cmd({quoted}))"#)),

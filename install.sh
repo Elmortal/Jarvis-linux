@@ -210,6 +210,7 @@ build() {
   "$TMP/new/jarvis" --version >/dev/null || die "Собранная программа не запускается."
 }
 
+if [ -n "$LIBC" ] && ! ls /lib/libgcc_s.so.1 /usr/lib/libgcc_s.so.1 >/dev/null 2>&1; then packages libgcc; fi
 if [ -n "${JARVIS_FILE:-}" ]; then
   unpack "$JARVIS_FILE"
   starts || die "Программа из $JARVIS_FILE здесь не запускается."

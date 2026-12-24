@@ -115,6 +115,15 @@ fn chain_runs_in_order() {
 }
 
 #[test]
+fn unknown_program_is_named() {
+    let w = World::new();
+    for text in ["открой гимп и блендер", "открой блендер и сделай громкость 30", "сделай громкость 30 и запусти блендер"] {
+        assert!(w.say(text).contains("«блендер»"), "{text}: {}", w.say(text));
+    }
+    assert!(!w.say("абракадабра").contains('«'));
+}
+
+#[test]
 fn power_needs_yes() {
     let w = World::new();
     assert!(w.say("выключи компьютер").contains("Выключить"));
@@ -401,7 +410,7 @@ fn terminal_gets_the_answer_and_the_error() {
 fn phone_can_command_but_not_configure() {
     let mut w = World::new();
     assert_eq!(w.own("PATCH", "/api/settings", Some(json!({"remote": {"enabled": true}}))).0, 200);
-    std::thread::sleep(Duration::from_millis(900)); // сервер переходит на другой адрес
+    std::thread::sleep(Duration::from_millis(1800)); // сервер переходит на другой адрес
     let phone = w.a.settings.text("remote.token");
     assert!(phone.len() > 20);
     assert_eq!(w.ask("POST", "/api/command", &phone, Some(json!({"text": "открой ютуб"}))).0, 200);

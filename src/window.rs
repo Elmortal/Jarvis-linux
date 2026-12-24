@@ -76,16 +76,13 @@ enum Ended {
     Failed(String),
 }
 
-/// Чем открывать, по порядку. Без рабочего стола и с `JARVIS_WINDOW` решает не он.
-fn kinds() -> [&'static str; 2] {
-    if match env("JARVIS_WINDOW").as_deref() {
-        Some("qt") => true,
-        Some("gtk") => false,
-        _ => matches!(desktop(), "kde" | "lxqt" | "deepin"),
-    } {
-        ["qt", "gtk"]
-    } else {
-        ["gtk", "qt"]
+/// Чем открывать, по порядку: сначала то, что у рабочего стола и так есть. `JARVIS_WINDOW` выбирает одно.
+fn kinds() -> &'static [&'static str] {
+    match env("JARVIS_WINDOW").as_deref() {
+        Some("qt") => &["qt"],
+        Some("gtk") => &["gtk"],
+        _ if matches!(desktop(), "kde" | "lxqt" | "deepin") => &["qt", "gtk"],
+        _ => &["gtk", "qt"],
     }
 }
 
@@ -140,7 +137,7 @@ pub fn open_browser(url: &str) {
 pub fn support() -> (bool, String) {
     // Проверяем в отдельном процессе: Qt и GTK вместе в памяти ассистента не нужны
     let Ok(own) = std::env::current_exe() else { return (false, "не проверено".into()) };
-    let found = kinds().into_iter().find(|kind| Command::new(&own).args(["window", kind, "--check"]).output().is_ok_and(|o| o.status.success()));
+    let found = kinds().iter().copied().find(|kind| Command::new(&own).args(["window", kind, "--check"]).output().is_ok_and(|o| o.status.success()));
     match found {
         Some("qt") => (true, "Qt WebEngine".into()),
         Some(_) => (true, "WebKitGTK".into()),

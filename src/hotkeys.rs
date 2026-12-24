@@ -144,7 +144,7 @@ pub struct Hotkeys {
 impl Hotkeys {
     pub fn load(path: PathBuf) -> Hotkeys {
         let items = read_json(&path).map_or_else(
-            || default(),
+            default,
             |raw| {
                 clean(&raw).unwrap_or_else(|e| {
                     log!("hotkeys.json не прочитан: {}", e.0);

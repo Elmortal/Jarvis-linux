@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::io::{ErrorKind, Read, Write};
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixStream};
@@ -602,10 +603,11 @@ pub fn call_on(bus: Bus, to: Place, method: &str, args: &[Arg], timeout: Duratio
         return Ok(Vec::new());
     }
     OPEN.with_borrow_mut(|open| {
-        if !open.contains_key(&bus) {
-            open.insert(bus, Conn::open(bus)?);
-        }
-        let got = open.get_mut(&bus).unwrap().call(to, method, args, timeout);
+        let conn = match open.entry(bus) {
+            Entry::Occupied(ready) => ready.into_mut(),
+            Entry::Vacant(place) => place.insert(Conn::open(bus)?),
+        };
+        let got = conn.call(to, method, args, timeout);
         if got.as_ref().is_err_and(|e| e.0 == LOST) {
             open.remove(&bus); // шина перезапустилась — подключимся заново в следующий раз
         }

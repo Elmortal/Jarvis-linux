@@ -314,7 +314,10 @@ impl Server {
 
     fn bind(self: &Arc<Self>, port: u16) -> Io<()> {
         let everywhere = self.a.settings.flag("remote.enabled");
-        let host = self.host.unwrap_or(if everywhere { Ipv4Addr::UNSPECIFIED } else { Ipv4Addr::LOCALHOST });
+        self.bind_to(self.host.unwrap_or(if everywhere { Ipv4Addr::UNSPECIFIED } else { Ipv4Addr::LOCALHOST }), port)
+    }
+
+    fn bind_to(self: &Arc<Self>, host: Ipv4Addr, port: u16) -> Io<()> {
         let listener = TcpListener::bind((host, port))?;
         self.port.store(listener.local_addr()?.port(), Relaxed);
         let accept = listener.try_clone()?;
@@ -352,14 +355,20 @@ impl Server {
         thread("rebind", move || {
             std::thread::sleep(Duration::from_millis(300)); // ответ на запрос должен успеть уйти
             me.unbind();
+            let mut why = String::new();
             for _ in 0..20 {
                 std::thread::sleep(Duration::from_millis(50));
                 match me.bind(me.port()) {
                     Ok(()) => return,
-                    Err(e) => debug!("порт ещё занят: {e}"),
+                    Err(e) => why = e.to_string(),
                 }
             }
-            log!("не удалось снова открыть порт {}", me.port());
+            // Порт на другом адресе занят чужой программой: телефон не подключится, но интерфейс должен остаться
+            log!("порт {} для телефона не открылся: {why}", me.port());
+            match me.bind_to(Ipv4Addr::LOCALHOST, me.port()) {
+                Ok(()) => me.a.complain(&format!("Доступ с телефона не включился: порт {} занят другой программой", me.port())),
+                Err(e) => log!("не удалось снова открыть порт {}: {e}", me.port()),
+            }
         });
     }
 
