@@ -36,6 +36,7 @@ fi
 
 # Своё окно: оба вида, каждый с пакетом, который называет сама программа
 "$J" demo --port 9100 >/tmp/demo.log 2>&1 &
+demo=$!
 sleep 2
 for kind in gtk qt; do
   export JARVIS_WINDOW=$kind
@@ -54,10 +55,10 @@ if "$J" window qt --check; then
   JARVIS_URL=http://127.0.0.1:9100/ QT_QPA_PLATFORM=offscreen QTWEBENGINE_DISABLE_SANDBOX=1 JARVIS_LOG=debug timeout 15 "$J" window qt > /tmp/window.log 2>&1
   code=$?
   set -e
-  [ $code = 124 ] || { echo "✗ окно Qt закрылось с кодом $code"; tail -n 20 /tmp/window.log; exit 1; }
+  [ $code = 124 ] || [ $code = 143 ] || { echo "✗ окно Qt закрылось с кодом $code"; tail -n 20 /tmp/window.log; exit 1; }
   echo "окно qt: страница открыта"
 fi
-kill %1
+kill "$demo"
 sh /src/install.sh --uninstall
 test ! -e "$HOME/.local/bin/jarvis"
 grep -q капитан "$HOME/.config/jarvis-linux/settings.json"

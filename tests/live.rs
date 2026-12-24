@@ -327,6 +327,11 @@ fn smart_home() {
     let did = take_demo_log();
     assert!(did.len() == 3 && did[0].contains("light.lamp") && did[1].contains("cover.curtain") && did[2].contains("40"), "{did:?}");
     assert!(w.say("какая температура в спальне").contains("21,5"));
+    // Части названия хватает, если такое устройство одно
+    w.say("сделай лампу на 30 процентов и выключи свет");
+    let did = take_demo_log();
+    assert!(did.len() == 2 && did[0].contains("light.lamp") && did[1].contains("light.hall"), "{did:?}");
+    assert!(!w.say("включи батарею на кухне").contains("Готово"));
 }
 
 #[test]

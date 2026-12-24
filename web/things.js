@@ -37,20 +37,29 @@ const REPEAT = { "": "один раз", daily: "каждый день", weekdays
 
 export async function plans(main) {
   const soon = new Date(Date.now() + 36e5 - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
-  const kind = h("select", { "aria-label": "Что сделать", onchange: () => { text.placeholder = kind.value === "command" ? "например: включи музыку" : "о чём напомнить"; text.hidden = kind.value === "alarm"; } },
-    h("option", { value: "reminder" }, "Напомнить"), h("option", { value: "command" }, "Выполнить команду"), h("option", { value: "alarm" }, "Разбудить"));
+  const HINT = { reminder: "о чём напомнить", timer: "название, необязательно", command: "например: включи музыку" };
+  const kind = h("select", { "aria-label": "Что сделать", onchange: () => {
+    const long = kind.value === "timer" || kind.value === "focus";
+    text.placeholder = HINT[kind.value] || ""; text.hidden = !HINT[kind.value];
+    at.hidden = repeat.hidden = long; length.hidden = !long;
+  } }, h("option", { value: "reminder" }, "Напомнить"), h("option", { value: "timer" }, "Таймер"), h("option", { value: "alarm" }, "Разбудить"),
+    h("option", { value: "command" }, "Выполнить команду"), h("option", { value: "focus" }, "Не отвлекаться"));
   const text = h("input", { type: "text", placeholder: "о чём напомнить", "aria-label": "Текст" });
   const at = h("input", { type: "datetime-local", value: soon, "aria-label": "Когда" });
   const repeat = h("select", { "aria-label": "Повтор" }, Object.entries(REPEAT).map(([v, t]) => h("option", { value: v }, t)));
+  const minutes = h("input", { type: "number", min: 1, max: 600, value: 25, "aria-label": "Сколько минут" });
+  const length = h("label", { class: "row tight", hidden: true }, minutes, "минут");
   const list = h("div", { class: "list" }), notes = h("div", { class: "notes" });
   const note = h("textarea", { rows: 2, placeholder: "Новая заметка", "aria-label": "Новая заметка" });
   const add = run(async () => {
+    if (kind.value === "focus") return post("command", { text: `режим фокуса на ${+minutes.value || 25} минут` });
+    if (kind.value === "timer") return post("command", { text: `таймер на ${+minutes.value || 25} минут ${text.value}`.trim() }).then(() => { text.value = ""; });
     await post("planner", { kind: kind.value, text: text.value, at: at.value, repeat: repeat.value });
     text.value = "";
   });
   main.append(pageOf("Расписание", "Голосом: «напомни завтра в девять позвонить маме», «таймер на 10 минут».", null,
     h("div", { class: "card stack" },
-      h("div", { style: "display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px" }, kind, text, at, repeat),
+      h("div", { style: "display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px" }, kind, length, text, at, repeat),
       h("div", {}, btn("Добавить", add, { cls: "main", name: "plus" }))),
     section("Запланировано", list),
     section("Заметки", h("div", { class: "stack" }, note, h("div", {}, btn("Записать", run(async () => { await post("notes", { text: note.value }); note.value = ""; }))), notes))));

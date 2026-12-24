@@ -152,11 +152,11 @@ pub fn package() -> &'static str {
         ("dnf", _) if old => "webkit2gtk3", // Qt WebEngine там только в стороннем репозитории
         ("pacman" | "xbps-install" | "eopkg", true) => "qt6-webengine",
         ("pacman", false) => "webkit2gtk-4.1",
-        ("apt-get", true) => "qml6-module-qtwebengine",
+        ("apt-get", true) => "qml6-module-qtwebengine qml6-module-qtquick-window qml6-module-qtqml-workerscript",
         ("apt-get", false) => "libwebkit2gtk-4.1-0",
         ("dnf" | "rpm-ostree" | "apk", true) => "qt6-qtwebengine",
         ("dnf" | "rpm-ostree", false) => "webkit2gtk4.1",
-        ("zypper" | "transactional-update", true) => "qt6-webenginequick-imports",
+        ("zypper" | "transactional-update", true) => "qt6-webengine-imports",
         ("zypper" | "transactional-update", false) => "libwebkit2gtk-4_1-0",
         ("xbps-install", false) => "libwebkit2gtk41",
         ("apk", false) => "webkit2gtk-4.1",
@@ -267,8 +267,9 @@ fn qt(url: &str, only_check: bool) -> Result<i32, String> {
             let place: unsafe extern "C" fn(c_int) -> QtData<u16> = core.get("_ZN12QLibraryInfo4pathENS_11LibraryPathE")?;
             let folder = place(QML_IMPORTS);
             let folder = String::from_utf16_lossy(std::slice::from_raw_parts(folder.data, folder.size.max(0) as usize));
-            let found = std::path::Path::new(&folder).join("QtWebEngine/qmldir").exists();
-            return if found { Ok(0) } else { Err(format!("в {folder} нет QtWebEngine")) };
+            // В Debian и Ubuntu каждый модуль — отдельный пакет
+            let lost = ["QtWebEngine", "QtQuick/Window", "QtQml/WorkerScript"].into_iter().find(|m| !std::path::Path::new(&folder).join(m).join("qmldir").exists());
+            return lost.map_or(Ok(0), |m| Err(format!("в {folder} нет {m}")));
         }
         prepare();
         let name = CString::new(APP_ID).unwrap_or_default();

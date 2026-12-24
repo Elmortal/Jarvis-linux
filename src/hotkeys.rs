@@ -269,6 +269,7 @@ impl Hotkeys {
         json!({
             "profiles": state.items, "problems": state.problems, "note": state.note, "ready": self.backend.get().is_some() || demo(),
             "kde": desktop() == "kde", "windows": windows, "active": state.active_ids(),
+            "window": {"cls": state.window.0, "title": state.window.1},
         })
     }
 

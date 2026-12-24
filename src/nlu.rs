@@ -261,6 +261,17 @@ pub fn name_score(query: &str, name: &str) -> f64 {
     Sounded::new(query).score(&Sounded::new(name))
 }
 
+/// Название по его части, если она подходит только одному: «лампу» → «Настольная лампа».
+pub fn by_part(said: &str, names: &[String]) -> Option<String> {
+    let words: Vec<&str> = said.split(' ').collect();
+    if words.iter().any(|w| w.chars().count() < 4) {
+        return None;
+    }
+    let mut found = names.iter().filter(|name| words.iter().all(|w| name.split(' ').any(|n| name_score(w, n) >= 0.93)));
+    let one = found.next()?;
+    found.next().is_none().then(|| one.clone())
+}
+
 /// Грубый «звуковой» ключ, чтобы сравнивать «дискорд» и Discord.
 fn sound_key(text: &str) -> String {
     let mut s = String::with_capacity(text.len());

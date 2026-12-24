@@ -514,7 +514,8 @@ impl Cx<'_> {
         let mut opening = false;
         text.split(" и ").find_map(|part| {
             let (verb, rest) = part.split_once(' ').unwrap_or((part, ""));
-            let name = if VERBS.contains(&verb) { rest } else { part };
+            // Без глагола это название, только если слов немного: дальше может идти другая команда
+            let name = if VERBS.contains(&verb) { rest } else if part.split(' ').count() < 3 { part } else { "" };
             opening |= VERBS.contains(&verb);
             let known = || self.a.catalog.find(name, &Kind::ALL).is_some() || !self.a.book().matcher.parse(&Phrase::parse(part)).is_empty();
             (opening && !name.is_empty() && !known()).then(|| name.to_string())

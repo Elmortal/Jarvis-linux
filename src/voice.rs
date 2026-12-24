@@ -25,6 +25,8 @@ use crate::sys::{Fail, Flag, Res, fail, has, install_hint, need, thread};
 
 /// Тишина, после которой фраза идёт в распознавание. Короткая: законченная команда выполняется сразу.
 const PAUSE: f32 = 0.3;
+/// Через сколько после выключения микрофона убирать модель из памяти.
+const UNLOAD: Duration = Duration::from_secs(20);
 /// Сколько ещё ждать продолжения, если сказанное пока не похоже на команду.
 const PATIENCE: Duration = Duration::from_millis(400);
 
@@ -432,6 +434,7 @@ impl Voice {
         let mut slot = None;
         // Начало фразы, которое пока не похоже на команду: вдруг человек просто задумался
         let mut held: Option<(Piece, String, Instant)> = None;
+        let mut off = Instant::now(); // с каких пор микрофон выключен
         while !self.stop.is_set() {
             let wait = held.as_ref().map_or(Duration::from_millis(500), |h| h.2.saturating_duration_since(Instant::now()));
             let mut piece = match pieces.recv_timeout(wait) {
@@ -450,6 +453,16 @@ impl Voice {
                             log!("модель распознавания: {}", e.0);
                             self.set("error", &e.0);
                             self.stop.wait(Duration::from_secs(5));
+                        }
+                    }
+                    if self.flag("enabled") {
+                        off = Instant::now();
+                    } else if slot.is_some() && off.elapsed() > UNLOAD {
+                        slot = None; // точная модель занимает 300 МБ
+                        #[cfg(target_env = "gnu")]
+                        // SAFETY: только возвращает системе свободную память
+                        unsafe {
+                            libc::malloc_trim(0);
                         }
                     }
                     continue;

@@ -48,7 +48,7 @@ fn at_rate(x: &[f32], from: u32) -> Vec<f32> {
 fn heard(detector: &mut Detector, sound: &[f32]) -> Vec<f32> {
     let all = [&vec![0.0; RATE / 2], sound, &vec![0.0; RATE]].concat();
     let mut out = Vec::new();
-    for block in all.chunks_exact(BLOCK) {
+    for block in all.as_chunks::<BLOCK>().0 {
         detector.feed(block);
         while let Some(piece) = detector.take() {
             out.extend(piece);

@@ -205,8 +205,7 @@ tell("activeWindow" in workspace ? workspace.activeWindow : workspace.activeClie
             let codes = qt_codes(combo)?;
             let sequence = |code: &u32| Arg::Struct(vec![Arg::Array("i".into(), [*code as i32, 0, 0, 0].map(Arg::I32).into())]);
             let sequences: Vec<Arg> = codes.iter().map(sequence).collect();
-            let first = Arg::Array("(ai)".into(), vec![sequences[0].clone()]);
-            if !dbus::call(ACCEL, "globalShortcutAvailable", &[first, COMPONENT.into()])?.first().is_some_and(Arg::is_true) {
+            if !dbus::call(ACCEL, "globalShortcutAvailable", &[sequences[0].clone(), COMPONENT.into()])?.first().is_some_and(Arg::is_true) {
                 problems.insert(combo.clone(), "сочетание занято системой или другой программой".into());
                 continue;
             }

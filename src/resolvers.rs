@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::catalog::{Catalog, Kind};
 use crate::money::currency;
-use crate::nlu::{Phrase, Resolver, Sounded, Value};
+use crate::nlu::{Phrase, Resolver, Sounded, Value, by_part};
 
 /// Названия на данный момент: список меняется, пока программа работает.
 pub type Names = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
@@ -90,7 +90,11 @@ pub fn all(catalog: &Arc<Catalog>, from: Sources) -> Vec<(String, Resolver)> {
             if p.tokens.len() > 5 { None } else { best_name(&p.joined(), &macros(), 0.65).map(sure) }
         })),
         ("device", Box::new(move |p: &Phrase| {
-            if p.tokens.len() > 6 { None } else { best_name(&p.joined(), &devices(), 0.8).map(sure) }
+            let (said, devices) = (p.joined(), devices());
+            if p.tokens.len() > 6 {
+                return None;
+            }
+            best_name(&said, &devices, 0.8).map(sure).or_else(|| by_part(&said, &devices).map(|title| (Value::Text(title), 0.85)))
         })),
         ("ears", Box::new(move |p: &Phrase| known(&p.joined(), &ears))),
         ("sound", Box::new(move |p: &Phrase| {

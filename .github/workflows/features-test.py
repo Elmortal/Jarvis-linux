@@ -65,7 +65,9 @@ def wait(check, what, seconds=12):
         if got:
             return got
         time.sleep(0.3)
-    print(f"✗ {what}\n  клавиши: {({k: v for k, v in call('/api/hotkeys').items() if k in ('note', 'problems', 'windows', 'active')})}", flush=True)
+    print(f"✗ {what}\n  клавиши: {({k: v for k, v in call('/api/hotkeys').items() if k in ('note', 'problems', 'windows', 'window', 'active')})}", flush=True)
+    if not KDE:
+        print(run("sh", "-c", "xprop -root _NET_ACTIVE_WINDOW; wmctrl -lx; scrot -o /tmp/window.png"))
     print("  буфер:", clips()[:4])
     for name, sign in (("/tmp/jarvis.log", ""), ("/tmp/klipper.log", ""), ("/tmp/session.log", "Processed key")):
         if os.path.exists(name):
