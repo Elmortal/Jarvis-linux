@@ -29,8 +29,8 @@ ok "своё окно открылось: $(wmctrl -lx | grep -i jarvis)"
 if grep -i 'в браузере' /tmp/jarvis.log; then exit 1; fi
 sleep 5  # страница успевает нарисоваться
 scrot -o /tmp/window.png
-# Только для сведения: с серверов GitHub эти сайты могут не отвечать
-for phrase in "какая погода в Москве" "курс доллара" "что такое Арктика"; do say "$phrase" || true; done
+# Только для сведения: с серверов GitHub эти службы могут не отвечать
+for phrase in "какая погода в Москве" "курс доллара"; do say "$phrase" || true; done
 
 xterm -xrm 'XTerm*vt100.translations: #override Ctrl<Key>v: insert-selection(CLIPBOARD)' -T Проба -e sh -c 'read -r x; echo "$x" > /tmp/typed; sleep 100' &
 wait_for 'wmctrl -lx | grep -qi xterm'

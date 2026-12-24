@@ -152,7 +152,7 @@ pub fn package() -> &'static str {
         ("dnf", _) if old => "webkit2gtk3", // Qt WebEngine там только в стороннем репозитории
         ("pacman" | "xbps-install" | "eopkg", true) => "qt6-webengine",
         ("pacman", false) => "webkit2gtk-4.1",
-        ("apt-get", true) => "qml6-module-qtwebengine qml6-module-qtquick-window qml6-module-qtqml-workerscript",
+        ("apt-get", true) => "qml6-module-qtwebengine qml6-module-qtquick-window qml6-module-qtqml-workerscript qt6-qpa-plugins qt6-wayland",
         ("apt-get", false) => "libwebkit2gtk-4.1-0",
         ("dnf" | "rpm-ostree" | "apk", true) => "qt6-qtwebengine",
         ("dnf" | "rpm-ostree", false) => "webkit2gtk4.1",
@@ -265,8 +265,16 @@ fn qt(url: &str, only_check: bool) -> Result<i32, String> {
         let roots: unsafe extern "C" fn(*const c_void) -> QtData<*mut c_void> = qml.get("_ZNK21QQmlApplicationEngine11rootObjectsEv")?;
         if only_check {
             let place: unsafe extern "C" fn(c_int) -> QtData<u16> = core.get("_ZN12QLibraryInfo4pathENS_11LibraryPathE")?;
-            let folder = place(QML_IMPORTS);
-            let folder = String::from_utf16_lossy(std::slice::from_raw_parts(folder.data, folder.size.max(0) as usize));
+            let folder = |what| {
+                let text = place(what);
+                String::from_utf16_lossy(std::slice::from_raw_parts(text.data, text.size.max(0) as usize))
+            };
+            let screens = std::path::Path::new(&folder(PLUGINS)).join("platforms");
+            let fits = |name: String| name.starts_with("libqxcb") || name.starts_with("libqwayland");
+            if !std::fs::read_dir(&screens).is_ok_and(|all| all.flatten().any(|f| fits(f.file_name().to_string_lossy().into_owned()))) {
+                return Err(format!("в {} нет вывода на экран", screens.display()));
+            }
+            let folder = folder(QML_IMPORTS);
             // В Debian и Ubuntu каждый модуль — отдельный пакет
             let lost = ["QtWebEngine", "QtQuick/Window", "QtQml/WorkerScript"].into_iter().find(|m| !std::path::Path::new(&folder).join(m).join("qmldir").exists());
             return lost.map_or(Ok(0), |m| Err(format!("в {folder} нет {m}")));
@@ -297,7 +305,8 @@ fn qt(url: &str, only_check: bool) -> Result<i32, String> {
     }
 }
 
-/// `QLibraryInfo::QmlImportsPath`
+/// `QLibraryInfo::PluginsPath` и `QmlImportsPath`
+const PLUGINS: c_int = 6;
 const QML_IMPORTS: c_int = 7;
 
 // --- GTK
