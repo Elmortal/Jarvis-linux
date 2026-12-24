@@ -153,7 +153,8 @@ impl Home {
         let service = match (device.kind(), on) {
             ("cover", true) => "cover/open_cover",
             ("cover", false) => "cover/close_cover",
-            ("lock", true) => "lock/unlock",
+            // Голосом дверь мог бы открыть кто угодно рядом с микрофоном
+            ("lock", true) => return fail("Замки я только запираю. Отпереть можно в самом Home Assistant"),
             ("lock", false) => "lock/lock",
             ("vacuum", true) => "vacuum/start",
             ("vacuum", false) => "vacuum/return_to_base",

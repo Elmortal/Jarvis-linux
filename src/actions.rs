@@ -656,7 +656,7 @@ pub fn run(cx: &Cx, name: &str, arg: &str) -> Res<Option<String>> {
         "command" => done(cx.run_phrase(arg)),
         "ai.ask" => a.ai.complete(arg, 800, false).map(Some),
         "ai.text" => {
-            let text = clipboard::read()?;
+            let text = if demo() { a.clips.nth(a, 1)? } else { clipboard::read()? };
             if text.trim().is_empty() {
                 return fail("Сначала скопируйте текст, с которым нужно поработать");
             }
@@ -676,7 +676,7 @@ pub fn run(cx: &Cx, name: &str, arg: &str) -> Res<Option<String>> {
         }
         "memory.list" => {
             let facts = a.settings.list("ai.memory");
-            said(if facts.is_empty() { "Пока ничего. Скажите: запомни, что…".into() } else { format!("Вот что я помню: {}", facts.join("; ")) })
+            said(if facts.is_empty() { "Пока ничего. Скажите: запомни обо мне, что…".into() } else { format!("Вот что я помню: {}", facts.join("; ")) })
         }
         "memory.clear" => {
             a.update_settings(json!({"ai": {"memory": []}}));

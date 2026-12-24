@@ -7,6 +7,7 @@ use regex::Regex;
 use serde_json::{Value as Json, json};
 
 use crate::config::Settings;
+use crate::home::Home;
 use crate::net::{Problem, Request, Response};
 use crate::planner::now;
 use crate::sys::{Fail, Res, demo, fail};
@@ -189,16 +190,55 @@ impl Access {
     }
 }
 
+/// Рассуждения некоторых локальных моделей приходят в том же потоке, между <think> и </think>: вслух их читать не нужно.
+#[derive(Default)]
+struct Thoughts {
+    inside: bool,
+    /// Метка может прийти по частям, поэтому похожее на её начало придерживаем.
+    held: String,
+}
+
+impl Thoughts {
+    fn feed(&mut self, piece: &str, mut on_text: impl FnMut(&str)) {
+        self.held += piece;
+        loop {
+            let tag = if self.inside { "</think>" } else { "<think>" };
+            if let Some((before, after)) = self.held.split_once(tag) {
+                if !self.inside && !before.is_empty() {
+                    on_text(before);
+                }
+                self.inside = !self.inside;
+                self.held = after.into();
+                continue;
+            }
+            let keep = (1..tag.len()).rev().find(|n| self.held.ends_with(&tag[..*n])).unwrap_or(0);
+            let ready = self.held.len() - keep;
+            if !self.inside && ready > 0 {
+                on_text(&self.held[..ready]);
+            }
+            self.held.drain(..ready);
+            return;
+        }
+    }
+
+    fn end(&mut self, mut on_text: impl FnMut(&str)) {
+        if !self.inside && !self.held.is_empty() {
+            on_text(&std::mem::take(&mut self.held));
+        }
+    }
+}
+
 pub struct Ai {
     settings: Arc<Settings>,
+    home: Arc<Home>,
     history: Mutex<Vec<Json>>,
     /// Просьба прервать ответ, который сейчас идёт.
     stop: Mutex<Arc<AtomicBool>>,
 }
 
 impl Ai {
-    pub fn new(settings: Arc<Settings>) -> Ai {
-        Ai { settings, history: Mutex::default(), stop: Mutex::default() }
+    pub fn new(settings: Arc<Settings>, home: Arc<Home>) -> Ai {
+        Ai { settings, home, history: Mutex::default(), stop: Mutex::default() }
     }
 
     pub fn enabled(&self) -> bool {
@@ -224,6 +264,11 @@ impl Ai {
 
     // --- разговор
 
+    /// В показе вместо ответов — заготовка, если не указан адрес своего сервера.
+    fn canned(&self) -> bool {
+        demo() && self.settings.text("ai.base_url").is_empty()
+    }
+
     fn system(&self) -> String {
         let s = &self.settings;
         let role = s.text("ai.role");
@@ -246,11 +291,20 @@ impl Ai {
             text += &format!(" Что ты помнишь о пользователе: {}.", facts.join("; "));
         }
         if s.flag("ai.allow_commands") {
-            text += " Если просят сделать что-то на компьютере, вставь в ответ команды в двойных квадратных скобках, по одной на действие. \
+            let devices = self.home.names();
+            let home = if devices.is_empty() {
+                String::new()
+            } else {
+                format!(" Умный дом: [[включи название]], [[выключи название]], [[название на 50]]. Устройства: {}.", devices.iter().take(60).cloned().collect::<Vec<_>>().join(", "))
+            };
+            text += &format!(
+                " Если просят сделать что-то на компьютере, вставь в ответ команды в двойных квадратных скобках, по одной на действие. \
                      Умеешь: [[открой ютуб]], [[закрой файрфокс]], [[громкость 30]], [[пауза]], [[следующий трек]], [[включи на ютубе название]], \
                      [[найди в интернете запрос]], [[сверни все окна]], [[напечатай текст]], [[таймер на 10 минут]], \
-                     [[напомни через 20 минут текст]], [[напомни завтра в 9 текст]], [[запиши текст заметки]], [[сделай скриншот]], [[яркость 50]]. \
-                     Других команд не придумывай. Не вставляй скобки, если действия не просят.";
+                     [[напомни через 20 минут текст]], [[напомни завтра в 9 текст]], [[запиши текст заметки]], [[сделай скриншот]], [[яркость 50]], \
+                     [[запомни обо мне факт]] — если пользователь сообщил о себе важное надолго, [[режим фокуса на 25 минут]].{home} \
+                     Других команд не придумывай. Не вставляй скобки, если действия не просят."
+            );
         }
         text
     }
@@ -268,7 +322,7 @@ impl Ai {
             other => other?,
         };
         let mut buffer = Vec::new();
-        let mut thinking = false;
+        let mut thoughts = Thoughts::default();
         loop {
             let chunk = match reply.chunk() {
                 Ok(chunk) => chunk,
@@ -285,6 +339,7 @@ impl Ai {
                 let line = String::from_utf8_lossy(&line);
                 let Some(data) = line.trim().strip_prefix("data:").map(str::trim) else { continue };
                 if data == "[DONE]" {
+                    thoughts.end(&mut on_text);
                     return Ok(());
                 }
                 let Ok(data) = serde_json::from_str::<Json>(data) else { continue };
@@ -292,22 +347,11 @@ impl Ai {
                     return fail(format!("ИИ вернул ошибку: {}", message(&data)));
                 }
                 for choice in data["choices"].as_array().into_iter().flatten() {
-                    let mut text = choice["delta"]["content"].as_str().unwrap_or_default();
-                    // Рассуждения некоторых локальных моделей приходят в том же потоке — вслух их читать не нужно
-                    if let Some((before, _)) = text.split_once("<think>") {
-                        on_text(before);
-                        thinking = true;
-                    }
-                    if let Some((_, after)) = text.split_once("</think>") {
-                        thinking = false;
-                        text = after;
-                    }
-                    if !thinking && !text.is_empty() {
-                        on_text(text);
-                    }
+                    thoughts.feed(choice["delta"]["content"].as_str().unwrap_or_default(), &mut on_text);
                 }
             }
             if finished {
+                thoughts.end(&mut on_text);
                 return Ok(());
             }
         }
@@ -322,7 +366,7 @@ impl Ai {
         if !self.enabled() {
             return fail("Для этого нужен ИИ. Включите его в настройках");
         }
-        if demo() {
+        if self.canned() {
             return Ok("Это показ: здесь был бы ответ ИИ".into());
         }
         let mut messages = vec![json!({"role": "user", "content": prompt})];
@@ -337,7 +381,7 @@ impl Ai {
 
     /// Ответ с памятью разговора: текст без команд и команды для выполнения.
     pub fn chat(&self, text: &str, mut on_text: impl FnMut(&str)) -> Res<(String, Vec<String>)> {
-        if demo() {
+        if self.canned() {
             let answer = "Это показ, поэтому ИИ отвечает заготовкой. С вашим ключом здесь будет настоящий ответ.";
             for word in answer.split_inclusive(' ') {
                 on_text(word);
@@ -473,7 +517,8 @@ mod tests {
         let stream = "data: {\"choices\":[{\"delta\":{\"content\":\"<think>хм\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"да</think>Сейчас. \"}}]}\n\
                       data: {\"choices\":[{\"delta\":{\"content\":\"[[громкость\"}}]}\ndata: {\"choices\":[{\"delta\":{\"content\":\" 30]] Готово\"}}]}\ndata: [DONE]\n";
         let (url, asked) = service(r#"{"data":[{"id":"text-embed"},{"id":"qwen3"}]}"#, stream);
-        let ai = Ai::new(settings(json!({"ai": {"enabled": true, "provider": "custom", "base_url": url, "keys": {"custom": "секрет1"}, "memory": ["любит чай"]}})));
+        let settings = settings(json!({"ai": {"enabled": true, "provider": "custom", "base_url": url, "keys": {"custom": "секрет1"}, "memory": ["любит чай"]}}));
+        let ai = Ai::new(settings.clone(), Arc::new(Home::new(settings)));
         let mut said = String::new();
         let (text, commands) = ai.chat("сделай тише", |t| said += t).unwrap();
         assert_eq!((text.as_str(), commands), ("Сейчас.  Готово", vec!["громкость 30".to_string()]));

@@ -416,7 +416,7 @@ impl Server {
                 }
             }
         });
-        let mut reader = ws::Reader::new(tcp, already, true);
+        let mut reader = ws::Reader::new(tcp, already, false);
         while let Ok(Some(_)) = reader.next() {}
         self.sockets.lock().unwrap().retain(|s| s.number != number);
         Ok(())
@@ -1018,8 +1018,9 @@ impl Server {
         if key.is_empty() && found.key {
             return Err(Refuse(409, "Вставьте ключ".into()));
         }
-        if demo() {
-            self.a.update_settings(json!({"ai": {"enabled": true, "provider": found.id, "model": "demo", "keys": {found.id: key}}}));
+        if demo() && url.is_empty() {
+            // Настоящий ключ в показе не нужен: не проверяем его и не храним
+            self.a.update_settings(json!({"ai": {"enabled": true, "provider": found.id, "model": "demo", "keys": {found.id: "показ"}}}));
             return Ok(json!({"provider": found.id, "title": found.title, "model": "demo", "models": ["demo"], "settings": self.a.settings.public()}).into());
         }
         let access = Access::new(found.id, &key, &url)?;

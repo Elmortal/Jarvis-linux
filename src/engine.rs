@@ -95,10 +95,11 @@ impl Assistant {
         };
         let nobody = Matcher::new(now, []);
         let empty = Book { commands: Default::default(), matcher: nobody, problems: Vec::new(), macros: HashMap::new() };
+        let home = Arc::new(Home::new(settings.clone()));
         let a = Arc::new(Assistant {
             catalog: Arc::new(Catalog::new(&sites, spoken)),
-            ai: Ai::new(settings.clone()),
-            home: Arc::new(Home::new(settings.clone())),
+            ai: Ai::new(settings.clone(), home.clone()),
+            home,
             planner: Arc::new(Planner::load(data_dir.join("planner.json"))),
             macros: Arc::new(Macros::load(config_dir.join("macros.json"))),
             clips: Clips::load(data_dir.join("clipboard.json")),
