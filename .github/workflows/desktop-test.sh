@@ -48,7 +48,7 @@ wmctrl -a Macro
 sleep 1
 python3 .github/workflows/features-test.py x11
 sleep 2
-xterm -T Last -e sleep 300 &  # в прежнем окне проверка записи нажала Ctrl+C
+xterm -T Last -e sleep 300 &  # в прежние окна проверка записи нажимала клавиши
 wait_for 'wmctrl -l | grep -q Last'
 wmctrl -a Last
 sleep 1
@@ -62,10 +62,10 @@ ok "рабочий стол переключён"
 say "первый рабочий стол"
 wait_for 'xprop -root _NET_CURRENT_DESKTOP | grep -q "= 0"'
 sleep 1
-wmctrl -xa xterm
+wmctrl -a Last
 sleep 1
 say "закрой окно"
-wait_for '! wmctrl -lx | grep -qi xterm'
+wait_for '! wmctrl -l | grep -q Last'
 ok "окно закрыто"
 say "сделай скриншот"
 wait_for 'ls "$HOME"/Pictures/*/*.png "$HOME"/Pictures/*.png "$HOME"/Изображения/*.png 2>/dev/null | grep -q png'

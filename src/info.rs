@@ -113,11 +113,19 @@ fn biggest(found: &[(String, Json)]) -> Option<Json> {
 
 fn place(city: &str) -> Res<Json> {
     let mut found = Vec::new();
+    let mut trouble = Fail(format!("Не нашёл город {city}"));
     for name in city_variants(city) {
         let url = format!("https://geocoding-api.open-meteo.com/v1/search?name={}&count=10&language=ru", url_encode(&name));
-        found.push((name, fetch_json(&url, 86400)?["results"].take()));
+        match fetch_json(&url, 86400) {
+            Ok(mut answer) => found.push((name.clone(), answer["results"].take())),
+            Err(e) => trouble = e,
+        }
+        // Крупный город с таким именем: остальные варианты можно не спрашивать
+        if let Some(place) = biggest(&found).filter(|p| p["population"].as_i64() > Some(100_000) && p["name"].as_str().is_some_and(|n| low(n) == low(&name))) {
+            return Ok(place);
+        }
     }
-    biggest(&found).ok_or_else(|| Fail(format!("Не нашёл город {city}")))
+    biggest(&found).ok_or(trouble)
 }
 
 /// Погода: `day` — сегодня, завтра или послезавтра. Готовая фраза — в поле `text`.

@@ -152,7 +152,7 @@ pub fn package() -> &'static str {
         ("dnf", _) if old => "webkit2gtk3", // Qt WebEngine там только в стороннем репозитории
         ("pacman" | "xbps-install" | "eopkg", true) => "qt6-webengine",
         ("pacman", false) => "webkit2gtk-4.1",
-        ("apt-get", true) => "qml6-module-qtwebengine qml6-module-qtquick-window qml6-module-qtqml-workerscript qt6-qpa-plugins qt6-wayland",
+        ("apt-get", true) => "qml6-module-qtwebengine qml6-module-qtquick-window qml6-module-qtqml-workerscript qt6-qpa-plugins qt6-wayland libqt6webenginecore6-bin",
         ("apt-get", false) => "libwebkit2gtk-4.1-0",
         ("dnf" | "rpm-ostree" | "apk", true) => "qt6-qtwebengine",
         ("dnf" | "rpm-ostree", false) => "webkit2gtk4.1",
@@ -274,6 +274,10 @@ fn qt(url: &str, only_check: bool) -> Result<i32, String> {
             if !std::fs::read_dir(&screens).is_ok_and(|all| all.flatten().any(|f| fits(f.file_name().to_string_lossy().into_owned()))) {
                 return Err(format!("в {} нет вывода на экран", screens.display()));
             }
+            let helper = std::path::Path::new(&folder(HELPERS)).join("QtWebEngineProcess");
+            if !helper.exists() {
+                return Err(format!("нет {}", helper.display()));
+            }
             let folder = folder(QML_IMPORTS);
             // В Debian и Ubuntu каждый модуль — отдельный пакет
             let lost = ["QtWebEngine", "QtQuick/Window", "QtQml/WorkerScript"].into_iter().find(|m| !std::path::Path::new(&folder).join(m).join("qmldir").exists());
@@ -305,7 +309,8 @@ fn qt(url: &str, only_check: bool) -> Result<i32, String> {
     }
 }
 
-/// `QLibraryInfo::PluginsPath` и `QmlImportsPath`
+/// `QLibraryInfo::LibraryExecutablesPath`, `PluginsPath` и `QmlImportsPath`
+const HELPERS: c_int = 4;
 const PLUGINS: c_int = 6;
 const QML_IMPORTS: c_int = 7;
 
