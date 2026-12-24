@@ -29,6 +29,10 @@ ok "своё окно открылось: $(wmctrl -lx | grep -i jarvis)"
 if grep -i 'в браузере' /tmp/jarvis.log; then exit 1; fi
 sleep 5  # страница успевает нарисоваться
 scrot -o /tmp/window.png
+# Пустое или сломанное окно сжалось бы в несколько килобайт
+[ "$(stat -c %s /tmp/window.png)" -gt 40000 ] || { echo "✗ страница не нарисовалась"; exit 1; }
+ok "страница нарисована"
+scrot -o -q 45 -t 60 /tmp/small.jpg
 # Только для сведения: с серверов GitHub эти службы могут не отвечать
 for phrase in "какая погода в Москве" "курс доллара"; do say "$phrase" || true; done
 
