@@ -7,13 +7,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
+use jarvis::desk::{keys, sound};
 use jarvis::engine::Assistant;
 use jarvis::net::{Problem, Request};
 use jarvis::nlu::{Phrase, Value};
 use jarvis::server::Server;
+use jarvis::speech::Speaker;
 use jarvis::sys::{self, Fail, Flag, Res, env, fail, wayland, x11};
 use jarvis::tray::Tray;
-use jarvis::voice::Voice;
+use jarvis::voice::{Voice, wav};
 use jarvis::window::{self, Window};
 use jarvis::{autostart, config, demo, doctor, log, models, net};
 use serde_json::{Value as Json, json};
@@ -24,6 +26,7 @@ Jarvis — голосовой ассистент для Linux
   jarvis                     открыть окно (и запустить ассистента, если он не работает)
   jarvis start --hidden      запустить в фоне, без окна
   jarvis do открой ютуб      выполнить команду
+  jarvis say Чай готов       произнести текст: удобно в своих скриптах; --file звук.wav — в файл
   jarvis listen              послушать одну фразу без имени — удобно повесить на клавишу
   jarvis press super+alt+z   выполнить действие, назначенное сочетанию в разделе «Клавиши»
   jarvis stop                остановить речь и выполняющиеся действия
@@ -53,7 +56,7 @@ fn options() -> Res<Options> {
     let mut args = std::env::args().skip(1).peekable();
     while let Some(arg) = args.next() {
         // После «do» и «parse» идёт фраза: в ней может быть что угодно
-        if matches!(out.words.first().map(String::as_str), Some("do" | "parse" | "window")) {
+        if matches!(out.words.first().map(String::as_str), Some("do" | "say" | "parse" | "window")) {
             out.words.push(arg);
             continue;
         }
@@ -106,6 +109,7 @@ fn run(o: &Options) -> Res<u8> {
         }
         ["demo"] => show_demo(o),
         ["do", phrase @ ..] if !phrase.is_empty() => perform(&phrase.join(" ")),
+        ["say", phrase @ ..] if !phrase.is_empty() => speak(phrase),
         ["parse", phrase @ ..] if !phrase.is_empty() => explain(&phrase.join(" ")),
         [name @ ("listen" | "stop" | "quit")] => call(&format!("/api/{name}"), Some(json!({})), 10).map(|_| 0),
         ["press", key] => call("/api/hotkeys/press", Some(json!({"key": key})), 10).map(|_| 0),
@@ -126,6 +130,12 @@ fn run(o: &Options) -> Res<u8> {
             Ok(0)
         }
         ["models", "install", ids @ ..] => install(ids),
+        // Для установщика: чего не хватает в системе и можно ли нажимать клавиши
+        ["packages", without @ ..] => {
+            println!("{}", doctor::packages(!without.contains(&"voice"), !without.contains(&"window")).join(" "));
+            Ok(0)
+        }
+        ["can-type"] => Ok(keys::method().is_empty().into()),
         ["setup-keys"] => {
             println!("{}", autostart::setup_keys()?);
             Ok(0)
@@ -336,6 +346,35 @@ fn install(ids: &[&str]) -> Res<u8> {
         println!("{}{id}: готово", if live { "\r" } else { "" });
     }
     Ok(0)
+}
+
+/// Произносит через работающего ассистента, а если он не запущен или нужен файл — сам.
+fn speak(words: &[&str]) -> Res<u8> {
+    let s = settings();
+    let (mut words, mut voice, mut file) = (words, s.text("voice.tts"), "");
+    while let [name @ ("--voice" | "--file"), value, rest @ ..] = words {
+        if *name == "--file" { file = value } else { voice = value.to_string() }
+        words = rest;
+    }
+    let text = words.join(" ");
+    if text.is_empty() {
+        return fail("Что произнести? Например: jarvis say Чай готов");
+    }
+    if file.is_empty() && voice == s.text("voice.tts") && call("/api/say", Some(json!({"text": text})), 10).is_ok() {
+        return Ok(0);
+    }
+    let (samples, rate) = Speaker::new(&voice)?.render(&text, s.number("voice.speed").clamp(0.3, 3.0) as f32)?;
+    let sound = wav(&samples, rate, s.number("voice.volume") as f32);
+    let temp = std::env::temp_dir().join(format!("jarvis-say-{}.wav", std::process::id()));
+    let path = if file.is_empty() { temp.as_path() } else { Path::new(file) };
+    std::fs::write(path, sound).map_err(|e| Fail(format!("Не удалось записать {}: {e}", path.display())))?;
+    if !file.is_empty() {
+        return Ok(0);
+    }
+    let path = temp.to_string_lossy();
+    let played = sound::play_command(&path).is_some_and(|argv| std::process::Command::new(argv[0]).args(&argv[1..]).status().is_ok_and(|s| s.success()));
+    let _ = std::fs::remove_file(&temp);
+    if played { Ok(0) } else { fail(format!("Нечем воспроизвести звук. Поставьте программу: {}", sys::install_hint("paplay"))) }
 }
 
 /// Как понята фраза: для своих наборов команд и сообщений об ошибках.

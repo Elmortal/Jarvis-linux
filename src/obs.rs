@@ -135,7 +135,7 @@ mod tests {
             write!(tcp, "HTTP/1.1 101 Switching Protocols\r\nSec-WebSocket-Accept: {}\r\n\r\n", accept(key)).unwrap();
             let mut reader = Reader::new(tcp.try_clone().unwrap(), Vec::new(), false);
             let mut say = |v: Json| tcp.write_all(&frame(TEXT, v.to_string().as_bytes(), false)).unwrap();
-            let mut hear = || serde_json::from_str::<Json>(&reader.next().unwrap().unwrap()).unwrap();
+            let mut hear = || serde_json::from_str::<Json>(&reader.message().unwrap().unwrap()).unwrap();
             say(json!({"op": 0, "d": {"authentication": {"salt": "s", "challenge": "c"}}}));
             assert_eq!(hear()["d"]["authentication"], answer("pw", "s", "c"));
             say(json!({"op": 2, "d": {}}));

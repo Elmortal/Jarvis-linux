@@ -50,7 +50,7 @@ fn heard(detector: &mut Detector, sound: &[f32]) -> Vec<f32> {
     let mut out = Vec::new();
     for block in all.chunks_exact(BLOCK) {
         detector.feed(block);
-        while let Some(piece) = detector.next() {
+        while let Some(piece) = detector.take() {
             out.extend(piece);
         }
     }

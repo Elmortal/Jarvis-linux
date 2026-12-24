@@ -4,7 +4,7 @@ use serde_json::{Value as Json, json};
 
 use crate::config::Settings;
 use crate::desk::{keys, record, sound, windows};
-use crate::sys::{demo, desktop, distro, has, install_hint, wayland, x11};
+use crate::sys::{demo, desktop, distro, has, install_hint, package, package_manager, wayland, x11};
 use crate::{dbus, models, net, speech, window};
 
 fn check(title: &str, ok: bool, detail: impl Into<String>, fix: impl Into<String>) -> Json {
@@ -77,7 +77,7 @@ pub fn report(settings: &Settings) -> Vec<Json> {
     out.push(check("Управление окнами", ok, detail, "jarvis setup-keys"));
     if (wayland() || x11()) && !demo() {
         let (ok, detail) = window::support();
-        out.push(extra("Своё окно", ok, detail, window::install_line()));
+        out.push(extra("Своё окно", ok, detail, window::install_hint()));
     }
     let (ok, detail, fix) = record::support();
     out.push(extra("Запись макросов", ok, detail, fix));
@@ -93,6 +93,23 @@ pub fn report(settings: &Settings) -> Vec<Json> {
     out.push(check("Защищённая связь", secure.is_ok(), secure.err().unwrap_or("OpenSSL".into()), "Поставьте пакет openssl из вашего дистрибутива"));
     let tool = first(&["nmcli", "rfkill"]);
     out.push(extra("Wi-Fi", tool.is_some(), tool.unwrap_or("не найден NetworkManager"), install_hint("nmcli")));
+    out
+}
+
+/// Чего не хватает в системе: имена пакетов для установщика.
+pub fn packages(voice: bool, own_window: bool) -> Vec<&'static str> {
+    let screen: &[&'static str] = if wayland() { &["wl-copy"] } else if x11() { &["xclip", "xsel"] } else { &[] };
+    let sound: [&[&'static str]; 2] = if voice { [&["parec", "pw-record", "arecord"], &["paplay", "pw-play", "aplay"]] } else { [&[], &[]] };
+    let tools = [&["xdg-open"], screen, sound[0], sound[1]].into_iter().filter(|any| !any.is_empty() && first(any).is_none());
+    let mut out: Vec<_> = tools.map(|any| package(any[0], package_manager())).collect();
+    if net::tls_ready().is_err() {
+        out.push("openssl");
+    }
+    if own_window && !window::support().0 {
+        out.push(window::package());
+    }
+    out.retain(|name| !name.is_empty());
+    out.dedup();
     out
 }
 

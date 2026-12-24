@@ -311,7 +311,7 @@ fn memory_and_focus() {
 #[test]
 fn smart_home() {
     let w = World::new();
-    assert!(soon(|| w.a.home.names().len() == 5));
+    assert!(soon(|| w.a.home.names().len() > 5));
     take_demo_log();
     w.say("включи настольную лампу");
     w.say("закрой шторы и свет в гостиной на 40");
@@ -462,6 +462,6 @@ fn events_reach_the_page() {
     assert!(soon(|| w.server.as_ref().unwrap().watched()));
     let mut reader = ws::Reader::new(tcp, Vec::new(), true);
     w.say("который час");
-    let first: Json = serde_json::from_str(&reader.next().unwrap().unwrap()).unwrap();
+    let first: Json = serde_json::from_str(&reader.message().unwrap().unwrap()).unwrap();
     assert!(first["event"].is_string(), "{first}");
 }

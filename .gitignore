@@ -1,9 +1,2 @@
-__pycache__/
-*.pyc
-.venv/
-venv/
-build/
-dist/
-*.egg-info/
-.pytest_cache/
-/target
+/target/
+/dist/

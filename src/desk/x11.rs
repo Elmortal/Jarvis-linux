@@ -44,7 +44,7 @@ impl Display {
 
     pub fn numbers(&self, window: Window, name: &str) -> Vec<u32> {
         let bytes = self.atom(name).and_then(|a| self.property(window, a)).unwrap_or_default();
-        bytes.chunks_exact(4).map(|b| u32::from_ne_bytes(b.try_into().unwrap())).collect()
+        bytes.as_chunks().0.iter().map(|b| u32::from_ne_bytes(*b)).collect()
     }
 
     pub fn text(&self, window: Window, name: &str) -> String {

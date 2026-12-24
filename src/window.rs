@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use crate::desk::windows;
 use crate::dl::Library;
-use crate::sys::{Res, desktop, env, has, package_manager, spawn, thread, wayland, x11};
+use crate::sys::{desktop, distro, env, has, install_line, package_manager, spawn, thread, wayland, x11};
 
 pub const APP_ID: &str = "jarvis-linux";
 /// Так процесс окна сообщает, что открыть его нечем.
@@ -54,7 +54,7 @@ impl Window {
                 }
             }
             *broken.lock().unwrap() = true;
-            log!("своё окно не открылось, открываю в браузере. Чтобы было своё: {}", install_line());
+            log!("своё окно не открылось, открываю в браузере. Чтобы было своё: {}", install_hint());
             open_browser(&link());
         });
     }
@@ -76,8 +76,17 @@ enum Ended {
     Failed(String),
 }
 
+/// Чем открывать, по порядку. Без рабочего стола и с `JARVIS_WINDOW` решает не он.
 fn kinds() -> [&'static str; 2] {
-    if matches!(desktop(), "kde" | "lxqt" | "deepin") { ["qt", "gtk"] } else { ["gtk", "qt"] }
+    if match env("JARVIS_WINDOW").as_deref() {
+        Some("qt") => true,
+        Some("gtk") => false,
+        _ => matches!(desktop(), "kde" | "lxqt" | "deepin"),
+    } {
+        ["qt", "gtk"]
+    } else {
+        ["gtk", "qt"]
+    }
 }
 
 fn run_child(slot: &Mutex<Option<Child>>, kind: &str, url: &str) -> Ended {
@@ -139,25 +148,32 @@ pub fn support() -> (bool, String) {
     }
 }
 
-/// Какой пакет поставить, чтобы было своё окно.
-pub fn install_line() -> String {
-    let qt = matches!(desktop(), "kde" | "lxqt" | "deepin");
-    let package = match (package_manager(), qt) {
-        ("pacman", true) => "sudo pacman -S qt6-webengine",
-        ("pacman", false) => "sudo pacman -S webkit2gtk-4.1",
-        ("apt-get", true) => "sudo apt install qml6-module-qtwebengine qml6-module-qtquick-window",
-        ("apt-get", false) => "sudo apt install libwebkit2gtk-4.1-0",
-        ("dnf", true) => "sudo dnf install qt6-qtwebengine",
-        ("dnf", false) => "sudo dnf install webkit2gtk4.1",
-        ("zypper", true) => "sudo zypper install qt6-webenginequick-imports",
-        ("zypper", false) => "sudo zypper install libwebkit2gtk-4_1-0",
-        ("xbps-install", true) => "sudo xbps-install qt6-webengine",
-        ("xbps-install", false) => "sudo xbps-install libwebkit2gtk41",
-        ("apk", true) => "sudo apk add qt6-qtwebengine",
-        ("apk", false) => "sudo apk add webkit2gtk-4.1",
-        _ => "поставьте Qt WebEngine 6 или WebKitGTK 4.1",
-    };
-    package.into()
+/// Пакет с библиотекой окна: своей для рабочего стола, чтобы не тянуть лишнего. Пусто — не знаем.
+pub fn package() -> &'static str {
+    let old = matches!(distro("ID").as_str(), "rhel" | "rocky" | "almalinux" | "centos" | "ol");
+    match (package_manager(), kinds()[0] == "qt") {
+        ("dnf", _) if old => "webkit2gtk3", // Qt WebEngine там только в стороннем репозитории
+        ("pacman" | "xbps-install" | "eopkg", true) => "qt6-webengine",
+        ("pacman", false) => "webkit2gtk-4.1",
+        ("apt-get", true) => "qml6-module-qtwebengine",
+        ("apt-get", false) => "libwebkit2gtk-4.1-0",
+        ("dnf" | "rpm-ostree" | "apk", true) => "qt6-qtwebengine",
+        ("dnf" | "rpm-ostree", false) => "webkit2gtk4.1",
+        ("zypper" | "transactional-update", true) => "qt6-webenginequick-imports",
+        ("zypper" | "transactional-update", false) => "libwebkit2gtk-4_1-0",
+        ("xbps-install", false) => "libwebkit2gtk41",
+        ("apk", false) => "webkit2gtk-4.1",
+        ("emerge", true) => "dev-qt/qtwebengine:6",
+        ("emerge", false) => "net-libs/webkit-gtk:4.1",
+        _ => "",
+    }
+}
+
+pub fn install_hint() -> String {
+    match package() {
+        "" => "поставьте Qt WebEngine 6 или WebKitGTK 4.1".into(),
+        name => install_line(name),
+    }
 }
 
 // --- процесс окна -----------------------------------------------------------
@@ -383,13 +399,5 @@ fn gtk(url: &str, only_check: bool) -> Result<i32, String> {
         show(window);
         run(main_loop);
         libc::_exit(0)
-    }
-}
-
-/// Проверяет, что окно вообще есть чем открыть; для установщика.
-pub fn check() -> Res<String> {
-    match support() {
-        (true, how) => Ok(how),
-        (false, why) => crate::sys::fail(format!("{why}. Чтобы было своё: {}", install_line())),
     }
 }

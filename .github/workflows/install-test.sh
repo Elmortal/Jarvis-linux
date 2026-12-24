@@ -1,5 +1,6 @@
 #!/bin/sh
-# Чистый контейнер: заводим обычного пользователя с sudo и ставим от его имени
+# Чистый контейнер: заводим обычного пользователя с sudo и ставим от его имени.
+# JARVIS_FILE — готовая программа; без него установщик собирает её сам.
 set -eu
 if command -v apt-get >/dev/null; then apt-get update -q && apt-get install -yq sudo curl
 elif command -v dnf >/dev/null; then dnf install -yq sudo shadow-utils curl --allowerasing
@@ -14,48 +15,54 @@ echo 'tester ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/tester
 cat > /tmp/run.sh <<'RUN'
 set -eu
 export WAYLAND_DISPLAY=wayland-0
-sh /src/install.sh --yes
 J=$HOME/.local/bin/jarvis
+# Настройки от версии на Python и сама она: обновление должно забрать первое и убрать второе
+mkdir -p "$HOME/.config/jarvis-linux" "$HOME/.local/share/jarvis-linux/venv/bin"
+echo '{"assistant": {"address": "капитан"}}' > "$HOME/.config/jarvis-linux/settings.json"
+
+sh /src/install.sh --yes ${JARVIS_BUILD:+--build}
+test ! -e "$HOME/.local/share/jarvis-linux/venv"
 "$J" --version
 "$J" doctor
 "$J" do "сколько будет двенадцать умножить на двенадцать" | tee /tmp/answer
 grep -q 144 /tmp/answer
-if ls "$HOME/.local/share/jarvis-linux/models/piper-dmitri/.ok" >/dev/null 2>&1; then
-  # Голос говорит, распознавание понимает: полный круг без микрофона
-  "$HOME/.local/share/jarvis-linux/venv/bin/python" - <<'PY'
-import numpy as np
-from jarvis import config, voice
-s = config.Settings()
-x, rate = voice.Speaker(s.get("voice.tts")).render("открой браузер и сделай громче", 1.0)
-assert len(x) > rate and float(np.abs(x).max()) > 0.05
-print("голос:", round(len(x) / rate, 1), "с")
-PY
+if [ -e /lib/ld-musl-x86_64.so.1 ]; then echo "голос: на musl его нет"
 else
-  test -e /lib/ld-musl-x86_64.so.1
+  # Голос говорит; понимает ли его распознавание, проверяет задание speech
+  "$J" say --file /tmp/voice.wav "открой браузер и сделай громче"
+  test "$(wc -c < /tmp/voice.wav)" -gt 40000
+  echo "голос: $(wc -c < /tmp/voice.wav) байт"
 fi
-PY=$HOME/.local/share/jarvis-linux/venv/bin/python
-"$PY" --version
-"$PY" - <<'PY'
-import os
-from pathlib import Path
-from jarvis import window
-if not Path("/lib/ld-musl-x86_64.so.1").exists():
-    assert window.qt_installed()
-    parts = list(window._qt_folder().glob("plugins/platforms/libq*.so"))
-    assert {"libqxcb.so", "libqwayland.so"} <= {p.name for p in parts} or any("wayland" in p.name for p in parts), parts
-    lost = window.missing_libraries()
-    assert not lost, lost
-    # В контейнере нет экрана и песочницы Chromium, проверяем сам Qt
-    os.environ.update(QT_QPA_PLATFORM="offscreen", QTWEBENGINE_DISABLE_SANDBOX="1")
-    problem = window.qt_problem()
-    assert not problem, problem
-    print("окно: Qt открывает страницу")
-PY
-"$PY" -m pip --version >/dev/null 2>&1 || "$PY" -m ensurepip >/dev/null  # окружение от uv бывает без pip
-"$PY" -m pip install -q pytest
-(cd /tmp && "$PY" -m pytest -q -p no:cacheprovider /src/tests)
+
+# Своё окно: оба вида, каждый с пакетом, который называет сама программа
+"$J" demo --port 9100 >/tmp/demo.log 2>&1 &
+sleep 2
+for kind in gtk qt; do
+  export JARVIS_WINDOW=$kind
+  sh /src/install.sh --yes --no-models ${JARVIS_BUILD:+--build} > /tmp/again.log 2>&1 || { tail -n 20 /tmp/again.log; exit 1; }
+  if ! "$J" window $kind --check; then
+    case $kind-$(. /etc/os-release; echo "$ID") in
+      qt-rocky) echo "окно $kind: в RHEL 9 пакета нет, есть WebKitGTK"; continue ;;
+      *) echo "✗ окно $kind: нет библиотек"; "$J" packages; tail -n 20 /tmp/again.log; exit 1 ;;
+    esac
+  fi
+  echo "окно $kind: библиотеки есть"
+done
+# В контейнере нет экрана и песочницы Chromium, поэтому смотрим, что Qt держит страницу открытой
+if "$J" window qt --check; then
+  set +e
+  JARVIS_URL=http://127.0.0.1:9100/ QT_QPA_PLATFORM=offscreen QTWEBENGINE_DISABLE_SANDBOX=1 JARVIS_LOG=debug timeout 15 "$J" window qt > /tmp/window.log 2>&1
+  code=$?
+  set -e
+  [ $code = 124 ] || { echo "✗ окно Qt закрылось с кодом $code"; tail -n 20 /tmp/window.log; exit 1; }
+  echo "окно qt: страница открыта"
+fi
+kill %1
 sh /src/install.sh --uninstall
 test ! -e "$HOME/.local/bin/jarvis"
+grep -q капитан "$HOME/.config/jarvis-linux/settings.json"
+sh /src/install.sh --purge
+test ! -e "$HOME/.config/jarvis-linux"
 RUN
 chmod 755 /tmp/run.sh
-sudo -H -u tester sh /tmp/run.sh
+sudo -H -u tester env JARVIS_FILE="${JARVIS_FILE:-}" JARVIS_BUILD="${JARVIS_BUILD:-}" sh /tmp/run.sh

@@ -469,7 +469,7 @@ impl Detector {
     }
 
     /// Следующая законченная фраза.
-    pub fn next(&mut self) -> Option<Vec<f32>> {
+    pub fn take(&mut self) -> Option<Vec<f32>> {
         // SAFETY: см. `created`; отрезок копируется до того, как его освободят
         unsafe {
             if (self.api.SherpaOnnxVoiceActivityDetectorEmpty)(self.object) != 0 {

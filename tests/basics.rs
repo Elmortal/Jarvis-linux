@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use jarvis::catalog::{Kind, Spoken, parse_desktop};
 use jarvis::config::{Settings, new_secret, read_json, server_token, write_json};
-use jarvis::sys::{desktop_by_names, finish, install_hint_for, run, split_command};
+use jarvis::sys::{desktop_by_names, finish, package, run, split_command};
 use serde_json::{Value, json};
 
 struct Dir(PathBuf);
@@ -122,7 +122,31 @@ fn environment() {
     assert_eq!(desktop_by_names("KDE:plasma"), "kde");
     assert_eq!(desktop_by_names("ubuntu:GNOME"), "gnome");
     assert_eq!(desktop_by_names("неизвестно"), "");
-    assert_eq!(install_hint_for("wpctl", "pacman"), "sudo pacman -S wireplumber");
-    assert_eq!(install_hint_for("nmcli", "rpm-ostree"), "rpm-ostree install NetworkManager");
-    assert_eq!(install_hint_for("что-то", ""), "установите пакет что-то");
+    assert_eq!(package("wpctl", "pacman"), "wireplumber");
+    assert_eq!(package("nmcli", "rpm-ostree"), "NetworkManager");
+    assert_eq!(package("что-то", ""), "что-то");
+}
+
+/// Интерфейс и программа меняются порознь: опечатка в имени настройки или значка видна только на странице.
+#[test]
+fn pages_name_real_settings_and_icons() {
+    let web = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("web");
+    let read = |name: &str| std::fs::read_to_string(web.join(name)).unwrap();
+    let mut code = read("remote.html");
+    for file in std::fs::read_dir(&web).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "js")) {
+        code += &std::fs::read_to_string(file.path()).unwrap();
+    }
+    let found = |rule: &str, text: &str| -> Vec<String> { regex::Regex::new(rule).unwrap().captures_iter(text).map(|c| c[1].to_string()).collect() };
+
+    let dir = Dir::new("pages");
+    let settings = Settings::load(dir.0.join("settings.json"));
+    let used = found(r#"\b(?:sw|txt|sel|range|choice|put|val)\("([a-z_]+\.[a-z_.]+)""#, &code);
+    assert!(used.len() > 15, "{used:?}");
+    let unknown: Vec<_> = used.iter().filter(|name| settings.get(name).is_null()).collect();
+    assert!(unknown.is_empty(), "{unknown:?}");
+
+    let have = found(r#"id="([a-z0-9-]+)""#, &read("icons.svg"));
+    let used = [found(r#"\b(?:icon|iconBtn)\("([a-z0-9-]+)""#, &code), found(r#"icons\.svg#([a-z0-9-]+)"#, &code), found(r#"\bicon: "([a-z0-9-]+)""#, &code)].concat();
+    let unknown: Vec<_> = used.iter().filter(|name| !have.contains(name)).collect();
+    assert!(used.len() > 30 && unknown.is_empty(), "{} {unknown:?}", used.len());
 }

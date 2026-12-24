@@ -18,7 +18,7 @@ fn kind(said: &str) -> &'static str {
 }
 
 /// Самое похожее, если похоже хотя бы на `least`.
-pub fn closest<'a, T>(items: &'a [T], least: f64, score: impl Fn(&T) -> f64) -> Option<&'a T> {
+pub fn closest<T>(items: &[T], least: f64, score: impl Fn(&T) -> f64) -> Option<&T> {
     let mut best: Option<(f64, &T)> = None;
     for item in items {
         let value = score(item);

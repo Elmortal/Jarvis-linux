@@ -365,8 +365,8 @@ impl Voice {
                     break;
                 }
                 got = true;
-                let sample = |b: &[u8]| f32::from(if big { i16::from_be_bytes([b[0], b[1]]) } else { i16::from_le_bytes([b[0], b[1]]) }) / 32768.0;
-                let block: Vec<f32> = raw.chunks_exact(2).map(sample).collect();
+                let sample = |b: &[u8; 2]| f32::from(if big { i16::from_be_bytes(*b) } else { i16::from_le_bytes(*b) }) / 32768.0;
+                let block: Vec<f32> = raw.as_chunks().0.iter().map(sample).collect();
                 detector.feed(&block);
                 let speaking = detector.speaking();
                 if speaking && !self.hearing.load(Relaxed) && self.open() {
@@ -380,7 +380,7 @@ impl Voice {
                     let level = (mean_square(&block).sqrt() * 7.0).min(1.0);
                     a.emit("level", json!({"level": (level * 1000.0).round() / 1000.0, "speech": speaking}));
                 }
-                while let Some(samples) = detector.next() {
+                while let Some(samples) = detector.take() {
                     let piece = Piece { samples, open: self.open(), echo: self.talking.load(Relaxed) || self.just_spoke() };
                     if let Err(TrySendError::Full(_)) = pieces.try_send(piece) {
                         log!("распознавание не успевает, фраза пропущена");

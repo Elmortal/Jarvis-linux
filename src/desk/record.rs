@@ -239,7 +239,7 @@ fn from_devices(shared: &Arc<Shared>, on_ready: impl FnOnce()) -> Res<()> {
             data.extend_from_slice(&chunk[..n]);
             let whole = data.len() / SIZE * SIZE;
             let got = data.drain(..whole).collect::<Vec<_>>();
-            shared.taken.lock().unwrap().events.extend(got.chunks_exact(SIZE).filter_map(event));
+            shared.taken.lock().unwrap().events.extend(got.as_chunks::<SIZE>().0.iter().filter_map(|e| event(e)));
             true
         });
     }

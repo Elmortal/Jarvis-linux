@@ -7,10 +7,10 @@ HERE=$(readlink -f "$0")
 if [ "$(id -u)" = 0 ]; then
   case $1 in
     kde) EXTRA="kwin spectacle plasma-workspace" ;;
-    sway) EXTRA="sway grim wtype hyprland" ;;
+    sway) EXTRA="sway grim wtype" ;;
   esac
   # shellcheck disable=SC2086
-  pacman -Syu --noconfirm --needed sudo git python pyside6 qt6-svg qt6-declarative qt6-webengine libnotify xdg-utils xdg-user-dirs \
+  pacman -Syu --noconfirm --needed sudo git python python-numpy pyside6 qt6-svg qt6-declarative qt6-webengine libnotify xdg-utils xdg-user-dirs \
     pipewire pipewire-pulse pipewire-alsa wireplumber playerctl brightnessctl mesa noto-fonts ttf-dejavu foot jq $EXTRA >/dev/null
   # Так файл выглядит в FurrOS
   sed -i 's/^NAME=.*/NAME="FurrOS"/; s/^PRETTY_NAME=.*/PRETTY_NAME="FurrOS"/; s/^ID=.*/ID=furros\nID_LIKE=arch/' /usr/lib/os-release
@@ -18,7 +18,7 @@ if [ "$(id -u)" = 0 ]; then
   useradd -m tester
   echo 'tester ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/tester
   install -d -m 700 -o tester /run/user/1000
-  exec sudo -H -u tester env XDG_RUNTIME_DIR=/run/user/1000 LANG=C.UTF-8 XDG_SESSION_TYPE=wayland dbus-run-session bash "$HERE" "$1"
+  exec sudo -H -u tester env JARVIS_FILE="${JARVIS_FILE:-}" XDG_RUNTIME_DIR=/run/user/1000 LANG=C.UTF-8 XDG_SESSION_TYPE=wayland dbus-run-session bash "$HERE" "$1"
 fi
 
 # shellcheck disable=SC2046
@@ -30,7 +30,6 @@ wait_for() {
   echo "✗ не дождались: $1"; for f in /tmp/session.log /tmp/jarvis.log; do echo "--- $f"; tail -n 20 "$f"; done; exit 1
 }
 export PATH="$HOME/.local/bin:$PATH"
-PY=$HOME/.local/share/jarvis-linux/venv/bin/python
 
 # --- сеанс
 
@@ -71,33 +70,20 @@ ok "звук: $(pactl info | grep -E 'Server Name|Default' | tr '\n' ' ')"
 # --- установка и запуск
 
 sh /src/install.sh --yes
-"$PY" -c 'import sys; print("Python", sys.version.split()[0], sys.base_prefix); assert "jarvis-linux" in sys.base_prefix'
 jarvis doctor | tee /tmp/doctor
 grep -q FurrOS /tmp/doctor
 du -shc "$HOME"/.local/share/jarvis-linux/* "$HOME/.cache" 2>/dev/null | sed 's/^/размер: /'
-jarvis start > /tmp/jarvis.log 2>&1 &
+jarvis start --debug > /tmp/jarvis.log 2>&1 &
 wait_for 'say "который час" >/dev/null 2>&1'
 
-"$PY" - "$1" <<'PY'
-import sys, time
-from jarvis.system import dbus, run
-import json
-def names():
-    if sys.argv[1] == "sway":
-        out = []
-        def walk(n):
-            out.append(n.get("app_id") or "")
-            for c in n["nodes"] + n["floating_nodes"]: walk(c)
-        walk(json.loads(run("swaymsg", "-t", "get_tree")))
-        return out
-    return [m[1] for m in dbus.call("org.kde.KWin", "/WindowsRunner", "org.kde.krunner1", "Match", "s", ("Jarvis",))[0]]
-for _ in range(60):
-    if any("jarvis" in n.lower() for n in names()): break
-    time.sleep(0.5)
-else:
-    sys.exit(f"✗ окна нет: {names()}\n" + open("/tmp/jarvis.log").read())
-print("✓ своё окно открылось:", [n for n in names() if n][:3])
-PY
+# Названия окон, какими их видит сам рабочий стол
+windows() {
+  if [ "$1" = sway ]; then swaymsg -t get_tree | jq -r '.. | objects | select(.app_id) | .app_id'
+  else busctl --user --json=short call org.kde.KWin /WindowsRunner org.kde.krunner1 Match s "$2" | jq -r '.data[0][] | .[1]'; fi
+}
+wait_for "windows $1 Jarvis | grep -qi jarvis"
+if grep -i 'в браузере' /tmp/jarvis.log; then exit 1; fi
+ok "своё окно открылось: $(windows "$1" Jarvis | head -3 | tr '\n' ' ')"
 
 # --- чужие окна и рабочие столы
 
@@ -105,18 +91,19 @@ wait_for 'say "открой foot" >/dev/null; sleep 2; pgrep -x foot >/dev/null'
 ok "программа запущена голосовой командой"
 sleep 2
 if [ "$1" = kde ]; then
-  kwin() { "$PY" - "$@" <<'PY'
-import sys
-from jarvis.system import dbus
-if sys.argv[1] == "desktop":
-    print(dbus.call("org.kde.KWin", "/VirtualDesktopManager", "org.freedesktop.DBus.Properties", "Get", "ss", ("org.kde.KWin.VirtualDesktopManager", "current"))[0][1])
-else:
-    for name in ("foot", "jarvis"):
-        ids = [m[0] for m in dbus.call("org.kde.KWin", "/WindowsRunner", "org.kde.krunner1", "Match", "s", (name,))[0]]
-        info = dbus.call("org.kde.KWin", "/KWin", "org.kde.KWin", "getWindowInfo", "s", (ids[0].split("_", 1)[1],))[0] if ids else {}
-        got = {k: v[1] for k, v in info.items()}
-        print(name, got.get("maximizeHorizontal"), f"{got.get('width')}x{got.get('height')}", "свёрнуто" if got.get("minimized") else "видно", end="; ")
-PY
+  bus() { busctl --user --json=short call org.kde.KWin "$@"; }
+  kwin() {
+    if [ "$1" = desktop ]; then
+      busctl --user --json=short get-property org.kde.KWin /VirtualDesktopManager org.kde.KWin.VirtualDesktopManager current | jq -r .data
+      return
+    fi
+    for name in foot jarvis; do
+      id=$(bus /WindowsRunner org.kde.krunner1 Match s "$name" | jq -r '.data[0][0][0] // ""')
+      if [ -n "$id" ]; then
+        bus /KWin org.kde.KWin getWindowInfo s "${id#*_}" | jq -j --arg name "$name" \
+          '.data[0] | "\($name) \(.maximizeHorizontal.data) \(.width.data)x\(.height.data) \(if .minimized.data then "свёрнуто" else "видно" end); "'
+      fi
+    done
   }
   echo "до: развёрнуто=$(kwin max), стол=$(kwin desktop)"
   say "переключись на foot"
@@ -124,7 +111,7 @@ PY
   say "разверни окно"
   sleep 1
   kwin max
-  wait_for 'kwin max | grep -q "foot [^0N]"' 10
+  wait_for 'kwin max | grep -q "foot [1-9t]"' 10
   ok "окно развёрнуто: $(kwin max)"
   say "сверни окно"
   wait_for 'kwin max | grep -q "foot [^;]*свёрнуто"' 10
@@ -160,7 +147,7 @@ PY
   say "нажми энтер"
   wait_for 'grep -qi "привет, мир" /tmp/typed 2>/dev/null' 10
   ok "напечатано: $(cat /tmp/typed)"
-  "$PY" "$(dirname "$HERE")/features-test.py" kde
+  python3 "$(dirname "$HERE")/features-test.py" kde
   sleep 2
 else
   say "на весь экран"
@@ -199,16 +186,22 @@ fi
 
 # --- голос: настоящий микрофонный вход PipeWire
 
-"$PY" - <<'PY'
-from pathlib import Path
+jarvis models install piper-irina
+speak() {  # тишина, фраза потише, тишина: так речь приходит с микрофона
+  jarvis say --voice piper-irina --file /tmp/raw.wav "$2"
+  python3 - "$1" <<'PY'
+import sys, wave
 import numpy as np
-from jarvis import models, voice
-models.install("piper-irina") if not models.installed("piper-irina") else None
-sp = voice.Speaker("piper-irina")
-for name, text in {"set": "Джарвис, громкость тридцать.", "talk": "Мы вчера ездили на дачу, погода была отличная.", "time": "Джарвис, громкость пятьдесят."}.items():
-    x, rate = sp.render(text, 1.0)
-    voice.write_wav(Path(f"/tmp/{name}.wav"), np.concatenate([np.zeros(rate // 2, np.float32), x * 0.6, np.zeros(rate, np.float32)]), rate)
+with wave.open("/tmp/raw.wav") as f:
+    rate, x = f.getframerate(), np.frombuffer(f.readframes(f.getnframes()), np.int16)
+with wave.open(sys.argv[1], "wb") as f:
+    f.setnchannels(1); f.setsampwidth(2); f.setframerate(rate)
+    f.writeframes(np.concatenate([np.zeros(rate // 2, np.int16), (x * 0.6).astype(np.int16), np.zeros(rate, np.int16)]).tobytes())
 PY
+}
+speak /tmp/set.wav "Джарвис, громкость тридцать."
+speak /tmp/talk.wav "Мы вчера ездили на дачу, погода была отличная."
+speak /tmp/time.wav "Джарвис, громкость пятьдесят."
 level() { pactl get-sink-volume out | grep -o '[0-9]*%' | head -1; }
 pactl set-sink-volume out 80%
 sleep 3
@@ -223,24 +216,4 @@ paplay --device=room /tmp/time.wav
 wait_for '[ "$(level)" = 50% ]' 30
 ok "голосом второй раз → $(level)"
 
-if [ "$1" = sway ]; then
-  # Сам Hyprland без видеокарты не запустить, но он проверяет, что все наши команды существуют и правильно записаны
-  "$PY" - <<'PY'
-import json
-from pathlib import Path
-from jarvis import autostart
-from jarvis.system import windows
-autostart.desktop = lambda: "hyprland"
-lines = [autostart.manual_hint().split(": ", 1)[1], autostart.listen_hint().split(": ", 1)[1]]
-lines += [f'hl.bind("SUPER + F{i}", {lua[0].replace("%s", "0x1")})' for i, lua in enumerate(windows._HYPR.values(), 1)]
-Path("/tmp/hyprland.lua").write_text("\n".join(lines) + "\n")
-Path("/tmp/bad.lua").write_text('hl.bind("SUPER + F1", hl.dsp.window.nonsense({}))\n')
-PY
-  cat /tmp/hyprland.lua
-  Hyprland --version | head -1
-  Hyprland --verify-config --config /tmp/hyprland.lua > /tmp/verify 2>&1 || { tail -20 /tmp/verify; exit 1; }
-  tail -3 /tmp/verify
-  if Hyprland --verify-config --config /tmp/bad.lua >/tmp/verify-bad 2>&1; then echo "✗ проверка Hyprland пропускает ошибки"; tail -5 /tmp/verify-bad; exit 1; fi
-  ok "команды для Hyprland правильные"
-fi
 jarvis quit

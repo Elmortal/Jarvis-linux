@@ -257,7 +257,7 @@ pub fn x11() -> bool {
 
 pub fn package_manager() -> &'static str {
     static NAME: LazyLock<&'static str> = LazyLock::new(|| {
-        ["rpm-ostree", "apt-get", "dnf", "pacman", "zypper", "xbps-install", "apk", "emerge", "eopkg"]
+        ["rpm-ostree", "transactional-update", "apt-get", "dnf", "pacman", "zypper", "xbps-install", "apk", "emerge", "eopkg"]
             .into_iter()
             .find(|pm| has(pm))
             .unwrap_or("")
@@ -267,11 +267,12 @@ pub fn package_manager() -> &'static str {
 
 /// Готовая команда установки для текущего дистрибутива.
 pub fn install_hint(tool: &str) -> String {
-    install_hint_for(tool, package_manager())
+    install_line(package(tool, package_manager()))
 }
 
-pub fn install_hint_for(tool: &str, pm: &str) -> String {
-    let package = match (tool, pm) {
+/// Как называется пакет с этой программой.
+pub fn package<'a>(tool: &'a str, pm: &str) -> &'a str {
+    match (tool, pm) {
         ("parec" | "paplay", "pacman") => "libpulse",
         ("parec" | "paplay", "emerge") => "media-libs/libpulse",
         ("parec" | "paplay", _) => "pulseaudio-utils",
@@ -286,7 +287,7 @@ pub fn install_hint_for(tool: &str, pm: &str) -> String {
         ("xclip", "emerge") => "x11-misc/xclip",
         ("xdg-open", "emerge") => "x11-misc/xdg-utils",
         ("xdg-open", _) => "xdg-utils",
-        ("nmcli", "dnf" | "rpm-ostree" | "zypper" | "xbps-install") => "NetworkManager",
+        ("nmcli", "dnf" | "rpm-ostree" | "zypper" | "transactional-update" | "xbps-install") => "NetworkManager",
         ("nmcli", "pacman") => "networkmanager",
         ("nmcli", "apk") => "networkmanager-cli",
         ("nmcli", "emerge") => "net-misc/networkmanager",
@@ -294,8 +295,11 @@ pub fn install_hint_for(tool: &str, pm: &str) -> String {
         ("grim", "emerge") => "gui-apps/grim",
         ("scrot", "emerge") => "media-gfx/scrot",
         (tool, _) => tool,
-    };
-    let install = match pm {
+    }
+}
+
+pub fn install_line(package: &str) -> String {
+    let install = match package_manager() {
         "apt-get" => "sudo apt-get install",
         "dnf" => "sudo dnf install",
         "pacman" => "sudo pacman -S",
@@ -305,6 +309,7 @@ pub fn install_hint_for(tool: &str, pm: &str) -> String {
         "emerge" => "sudo emerge",
         "eopkg" => "sudo eopkg install",
         "rpm-ostree" => "rpm-ostree install",
+        "transactional-update" => "sudo transactional-update pkg install",
         _ => "установите пакет",
     };
     format!("{install} {package}")

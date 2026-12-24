@@ -92,7 +92,7 @@ impl Reader {
     }
 
     /// Следующее текстовое сообщение. `Ok(None)` — соединение закрыли.
-    pub fn next(&mut self) -> Result<Option<String>> {
+    pub fn message(&mut self) -> Result<Option<String>> {
         loop {
             while let Some((last, op, body)) = self.take_frame()? {
                 match op {
@@ -157,7 +157,7 @@ impl Client {
     }
 
     pub fn receive(&mut self) -> Result<Option<String>> {
-        self.reader.next()
+        self.reader.message()
     }
 }
 
@@ -184,15 +184,15 @@ mod tests {
         let mut reader = Reader::new(listener.accept().unwrap().0, Vec::new(), false);
         let long = "я".repeat(40_000);
         out.write_all(&frame(TEXT, long.as_bytes(), true)).unwrap();
-        assert_eq!(reader.next().unwrap().unwrap(), long);
+        assert_eq!(reader.message().unwrap().unwrap(), long);
         let mut first = frame(TEXT, b"one ", true);
         first[0] &= 0x7F; // не последний кадр
         out.write_all(&[first, frame(PING, b"?", true), frame(0, b"two", true)].concat()).unwrap();
-        assert_eq!(reader.next().unwrap().unwrap(), "one two");
+        assert_eq!(reader.message().unwrap().unwrap(), "one two");
         let mut pong = [0; 3];
         out.read_exact(&mut pong).unwrap();
         assert_eq!(pong, [0x80 | PONG, 1, b'?']);
         out.write_all(&frame(CLOSE, &[], true)).unwrap();
-        assert!(reader.next().unwrap().is_none());
+        assert!(reader.message().unwrap().is_none());
     }
 }

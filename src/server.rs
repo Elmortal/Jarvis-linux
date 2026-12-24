@@ -426,7 +426,7 @@ impl Server {
             }
         });
         let mut reader = ws::Reader::new(tcp, already, false);
-        while let Ok(Some(_)) = reader.next() {}
+        while let Ok(Some(_)) = reader.message() {}
         self.sockets.lock().unwrap().retain(|s| s.number != number);
         Ok(())
     }
@@ -659,6 +659,11 @@ impl Server {
             ("GET", ["devices"]) => {
                 let items: Vec<Json> = sound::microphones().into_iter().map(|(id, title)| json!({"id": id, "title": title})).collect();
                 Ok(json!({"items": items}).into())
+            }
+            ("POST", ["say"]) => {
+                let Some(voice) = a.voice.get() else { return Err(Refuse(409, "Голос выключен".into())) };
+                voice.say(&text(&request.json()?, "text", 2000)?);
+                ok()
             }
             ("POST", ["voice", "preview"]) => {
                 let Some(voice) = a.voice.get() else { return Err(Refuse(409, "Голос выключен".into())) };
