@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a1130">
+<title>Jarvis — пульт</title>
+<link rel="icon" href="/static/icon.svg">
+<link rel="stylesheet" href="/static/app.css">
+<style>
+body { display: block; }
+.talk { --r: min(230px, 30dvh); display: flex; flex-direction: column; height: 100dvh; padding: max(12px, env(safe-area-inset-top)) 16px max(14px, env(safe-area-inset-bottom)); gap: 13px; }
+.core, .ready .core { position: relative; inset: auto; opacity: 1; transform: none; margin: 0 auto; flex: none; cursor: default; pointer-events: none; }
+.core .clock { font: 400 calc(var(--r) * .085)/1.2 var(--display); letter-spacing: -.02em; }
+.core .face > span { font-size: 13px; }
+.keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; }
+.keys button { min-height: 58px; border: 0; border-radius: 18px; background: var(--glass); display: grid; place-items: center; touch-action: manipulation; }
+.keys button:active { background: color-mix(in srgb, var(--accent) 34%, var(--glass)); }
+.keys svg.i { width: 24px; height: 24px; }
+.log { padding: 14px 0 4px; min-height: 60px; }
+.chips { flex-wrap: nowrap; overflow-x: auto; margin: 0 -16px; padding: 0 16px; scrollbar-width: none; flex: none; }
+.chip { white-space: nowrap; min-height: 42px; background: var(--glass); border-radius: 21px; }
+</style>
+</head>
+<body>
+<div class="talk ready" id="root">
+<div class="core"><canvas id="ring" aria-hidden="true"></canvas><span class="face"><b class="clock" id="name">Jarvis</b><span id="state" role="status"></span></span></div>
+<div class="log" id="log" aria-live="polite"></div>
+<div class="chips" id="chips"></div>
+<div class="keys" id="keys"></div>
+<form class="composer" id="form"><input type="text" id="text" placeholder="Команда" aria-label="Команда" autocomplete="off" enterkeyhint="send"><button class="icon talk-btn" aria-label="Отправить"><svg class="i"><use href="/static/icons.svg#send"/></svg></button></form>
+</div>
+<script type="module">
+import { ring } from "/static/ring.js";
+const $ = (id) => document.getElementById(id);
+const circle = ring($("ring"));
+const hour = new Date().getHours();
+$("root").dataset.sky = hour < 5 || hour >= 23 ? "night" : hour < 11 ? "dawn" : hour < 17 ? "day" : "dusk";
+if (matchMedia("(prefers-color-scheme: light)").matches) document.documentElement.dataset.theme = "light";
+circle.start();
+let thinking = false, speaking = false, voice = "off";
+const show = (text) => {
+  $("state").textContent = text || (speaking ? "говорю" : thinking ? "выполняю" : voice === "listening" ? "слушаю" : "на связи");
+  circle.mode(text ? "off" : speaking ? "speaking" : thinking ? "thinking" : voice === "listening" ? "listening" : "rest");
+};
+const send = async (text) => {
+  navigator.vibrate?.(12);
+  const r = await fetch("/api/command", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) }).catch(() => null);
+  if (!r?.ok) show("нет связи");
+};
+const add = (m) => {
+  if ([...$("log").children].some((e) => e.dataset.id === m.id)) return;
+  const el = document.createElement("div");
+  el.className = `say ${m.role} ${m.error ? "error" : ""}`; el.dataset.id = m.id; el.textContent = m.text;
+  $("log").append(el); $("log").scrollTop = $("log").scrollHeight;
+};
+const KEYS = [
+  ["предыдущий трек", "skip-back"], ["пауза", "pause"], ["продолжи", "play"], ["следующий трек", "skip-forward"],
+  ["потише", "volume-1"], ["погромче", "volume-2"], ["выключи звук", "volume-x"], ["сделай скриншот", "camera"],
+  ["на весь экран", "app-window"], ["закрой окно", "x"], ["заблокируй экран", "lock"], ["стоп", "square"],
+];
+for (const [text, icon] of KEYS) {
+  const b = document.createElement("button");
+  b.setAttribute("aria-label", text); b.innerHTML = `<svg class="i"><use href="/static/icons.svg#${icon}"/></svg>`; b.onclick = () => send(text); $("keys").append(b);
+}
+$("form").onsubmit = (e) => { e.preventDefault(); const t = $("text").value.trim(); if (t) send(t); $("text").value = ""; };
+async function start() {
+  const r = await fetch("/api/remote/state").catch(() => null);
+  if (!r) { show("нет связи"); return setTimeout(start, 2000); }
+  if (r.status === 403) { show("нет доступа"); $("log").textContent = "Откройте раздел «Телефон» на компьютере и наведите камеру на код."; return; }
+  const d = await r.json();
+  $("name").textContent = d.name;
+  if (/^#[0-9a-f]{6}$/i.test(d.accent)) document.documentElement.style.setProperty("--accent", d.accent);
+  $("chips").replaceChildren(...[...d.favorites, ...d.scenarios.map((s) => s.phrase)].map((t) => { const b = document.createElement("button"); b.className = "chip"; b.textContent = t; b.onclick = () => send(t); return b; }));
+  d.log.forEach(add);
+  voice = d.voice.state;
+  show("");
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  ws.onmessage = ({ data }) => {
+    const m = JSON.parse(data);
+    if (m.event === "message") add(m);
+    else if (m.event === "level") circle.level(m.level);
+    else if (m.event === "state") { thinking = m.state === "thinking"; show(""); }
+    else if (m.event === "speaking") { speaking = m.on; show(""); }
+    else if (m.event === "voice") { voice = m.state; show(""); }
+  };
+  ws.onclose = () => { show("нет связи"); setTimeout(start, 2000); };
+}
+start();
+</script>
+</body>
+</html>

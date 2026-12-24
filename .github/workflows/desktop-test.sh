@@ -22,12 +22,18 @@ grep Exec "$HOME/.config/autostart/jarvis-linux.desktop"
 jarvis autostart off
 test ! -e "$HOME/.config/autostart/jarvis-linux.desktop"
 ok "ярлык и автозапуск правильные"
-# Только для сведения: с серверов GitHub YouTube может не отвечать
-"$HOME/.local/share/jarvis-linux/venv/bin/python" -c 'from jarvis import info; v = info.youtube_search("музыка для работы"); print("YouTube: найдено", len(v), v[:1])' || true
-jarvis start > /tmp/jarvis.log 2>&1 &
+jarvis start --debug > /tmp/jarvis.log 2>&1 &
 wait_for 'jarvis do "который час" 2>/dev/null'
 wait_for 'wmctrl -lx | grep -qi jarvis'
 ok "своё окно открылось: $(wmctrl -lx | grep -i jarvis)"
+if grep -i 'в браузере' /tmp/jarvis.log; then exit 1; fi
+sleep 5  # страница успевает нарисоваться
+scrot -o /tmp/window.png
+# Пустое или сломанное окно сжалось бы в несколько килобайт
+[ "$(stat -c %s /tmp/window.png)" -gt 40000 ] || { echo "✗ страница не нарисовалась"; exit 1; }
+ok "страница нарисована"
+# Только для сведения: с серверов GitHub эти службы могут не отвечать
+for phrase in "какая погода в Москве" "курс доллара"; do say "$phrase" || true; done
 
 xterm -xrm 'XTerm*vt100.translations: #override Ctrl<Key>v: insert-selection(CLIPBOARD)' -T Проба -e sh -c 'read -r x; echo "$x" > /tmp/typed; sleep 100' &
 wait_for 'wmctrl -lx | grep -qi xterm'
@@ -43,9 +49,9 @@ xterm -T Macro -e sh -c 'read -r x; echo "$x" > /tmp/played; sleep 1' &
 wait_for 'wmctrl -l | grep -q Macro'
 wmctrl -a Macro
 sleep 1
-"$HOME/.local/share/jarvis-linux/venv/bin/python" .github/workflows/features-test.py x11
+python3 .github/workflows/features-test.py x11
 sleep 2
-xterm -T Last -e sleep 300 &  # в прежнем окне проверка записи нажала Ctrl+C
+xterm -T Last -e sleep 300 &  # в прежние окна проверка записи нажимала клавиши
 wait_for 'wmctrl -l | grep -q Last'
 wmctrl -a Last
 sleep 1
@@ -59,10 +65,10 @@ ok "рабочий стол переключён"
 say "первый рабочий стол"
 wait_for 'xprop -root _NET_CURRENT_DESKTOP | grep -q "= 0"'
 sleep 1
-wmctrl -xa xterm
+wmctrl -a Last
 sleep 1
 say "закрой окно"
-wait_for '! wmctrl -lx | grep -qi xterm'
+wait_for '! wmctrl -l | grep -q Last'
 ok "окно закрыто"
 say "сделай скриншот"
 wait_for 'ls "$HOME"/Pictures/*/*.png "$HOME"/Pictures/*.png "$HOME"/Изображения/*.png 2>/dev/null | grep -q png'

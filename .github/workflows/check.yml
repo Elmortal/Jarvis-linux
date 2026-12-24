@@ -9,28 +9,63 @@ permissions:
   contents: read
 
 jobs:
-  tests:
+  rust:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - run: shellcheck install.sh && shellcheck -e SC2016 .github/workflows/*.sh
+      - run: for f in web/*.js; do node --check "$f"; done
+      - run: |
+          set -o pipefail
+          { cargo test --locked && cargo clippy --locked --all-targets -- -D warnings; } 2>&1 | tee log
+      - if: failure()
+        run: bash .github/workflows/notes.sh failure Rust 150 log
+
+  hyprland:
+    # Наши строки для Hyprland проверяет он сам
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: archlinux:latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: pacman -Syu --noconfirm --needed rust gcc hyprland >/dev/null
+      - run: |
+          set -o pipefail
+          useradd -m tester && chown -R tester .
+          install -d -m 700 -o tester /run/user/1000
+          su tester -c 'XDG_RUNTIME_DIR=/run/user/1000 XDG_CURRENT_DESKTOP=Hyprland cargo test --locked --test hyprland -- --ignored' 2>&1 | tee log
+      - if: failure()
+        run: bash .github/workflows/notes.sh failure Hyprland 40 log
+
+  build:
+    # Программы для выпуска. Их же ставят следующие задания
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.12", "3.14"]  # 3.9 проверяется в контейнере rockylinux:9
+        include:
+          - { name: jarvis-x86_64-linux, image: "almalinux:8", runner: ubuntu-latest }
+          - { name: jarvis-aarch64-linux, image: "almalinux:8", runner: ubuntu-24.04-arm }
+          - { name: jarvis-x86_64-linux-musl, image: "alpine:latest", runner: ubuntu-latest }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - run: |
+          set -o pipefail
+          docker run --rm -v "$PWD:/src" ${{ matrix.image }} sh /src/.github/workflows/build.sh ${{ matrix.name }} 2>&1 | tee /tmp/log
+      - if: always()
+        run: bash .github/workflows/notes.sh ${{ job.status }} ${{ matrix.name }} 25 /tmp/log
+      - uses: actions/upload-artifact@v4
         with:
-          python-version: ${{ matrix.python }}
-          allow-prereleases: true
-      - run: pip install -e '.[voice,dev]'
-      - run: pytest -q
-      - run: shellcheck install.sh
-      - run: node --check jarvis/web/app.js
+          name: ${{ matrix.name }}
+          path: dist/*.tar.gz
 
   install:
-    # Установщик целиком: системные пакеты, голос, модели и первая команда
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Установщик целиком: системные пакеты, голос, окно, модели и первая команда
+    needs: build
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -46,19 +81,33 @@ jobs:
           - rockylinux:9
           - ghcr.io/void-linux/void-glibc-full:latest
           - alpine:latest
+        file: [jarvis-x86_64-linux]
+        runner: [ubuntu-latest]
+        build: [""]
+        exclude:
+          - image: alpine:latest
+        include:
+          - { image: "alpine:latest", file: jarvis-x86_64-linux-musl, runner: ubuntu-latest }
+          - { image: "ubuntu:latest", file: jarvis-aarch64-linux, runner: ubuntu-24.04-arm }
+          - { image: "debian:stable", build: 1, runner: ubuntu-latest }  # из исходников
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v5
+      - if: matrix.file
+        uses: actions/download-artifact@v5
+        with:
+          name: ${{ matrix.file }}
+          path: dist
       - name: Установка в ${{ matrix.image }}
         env:
           IMAGE: ${{ matrix.image }}
+          FILE: ${{ matrix.file && format('/src/dist/{0}.tar.gz', matrix.file) || '' }}
         run: |
           set -o pipefail
-          docker run --rm -v "$PWD:/src:ro" "$IMAGE" sh /src/.github/workflows/install-test.sh 2>&1 | tee log
+          docker run --rm -v "$PWD:/src:ro" -e JARVIS_FILE="$FILE" -e JARVIS_BUILD=${{ matrix.build }} "$IMAGE" sh /src/.github/workflows/install-test.sh 2>&1 | tee log
       - name: Конец журнала в сводку
         if: always()
-        run: |
-          text=$(tr '\r' '\n' < log | tail -n 45 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
-          echo "::${{ job.status == 'success' && 'notice' || 'error' }} title=${{ matrix.image }}::$text"
+        run: bash .github/workflows/notes.sh ${{ job.status }} "${{ matrix.image }} ${{ matrix.runner }} ${{ matrix.build && 'из исходников' }}" 60 log
 
   speech:
     # Все голоса и обе модели распознавания: сколько команд понято
@@ -66,36 +115,43 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-      - run: pip install -e '.[voice]'
-      - run: jarvis models install silero-vad vosk-small-ru gigaam-v3-ru piper-dmitri piper-ruslan piper-denis piper-irina
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo run --release --locked -- models install silero-vad vosk-small-ru gigaam-v3-ru piper-dmitri piper-ruslan piper-denis piper-irina
       - run: |
           set -o pipefail
-          python tests/speech_report.py 2>&1 | tee log
+          cargo test --release --locked --test speech -- --ignored --nocapture 2>&1 | tee log
+          # Чужие сервисы бывают недоступны, поэтому их сбой проверку не роняет
+          cargo test --release --locked --test online -- --ignored --nocapture --test-threads 1 2>&1 | tee -a log || true
       - if: always()
-        run: |
-          text=$(sed 's/%/%25/g' log | awk '{printf "%s%%0A", $0}')
-          echo "::notice title=Распознавание::$text"
+        run: bash .github/workflows/notes.sh ${{ job.status }} Распознавание 30 log
 
   desktop:
     # Полная установка с окном и настоящий сеанс X11
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-      - run: sudo apt-get update -q && sudo apt-get install -yq xvfb openbox xterm wmctrl x11-utils xclip scrot desktop-file-utils  # библиотеки Qt ставит сам установщик
+      - uses: actions/download-artifact@v5
+        with:
+          name: jarvis-x86_64-linux
+          path: dist
+      - run: sudo apt-get update -q && sudo apt-get install -yq xvfb openbox xterm wmctrl x11-utils xclip xdotool scrot desktop-file-utils
       - run: |
           set -o pipefail
-          bash .github/workflows/desktop-test.sh 2>&1 | tee log
+          JARVIS_FILE="$PWD/dist/jarvis-x86_64-linux.tar.gz" bash .github/workflows/desktop-test.sh 2>&1 | tee log
       - if: always()
-        run: |
-          text=$(tr '\r' '\n' < log | grep -v '━' | tail -n 40 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
-          echo "::${{ job.status == 'success' && 'notice' || 'error' }} title=Рабочий стол::$text"
+        run: bash .github/workflows/notes.sh ${{ job.status }} "Рабочий стол" 50 log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: window
+          path: /tmp/window.png
+          if-no-files-found: ignore
 
   wayland:
     # Arch с пакетами как в FurrOS: настоящий сеанс Wayland, звук и команда голосом
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -104,6 +160,10 @@ jobs:
         desktop: [kde, sway]
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: jarvis-x86_64-linux
+          path: dist
       - run: |
           set -o pipefail
           sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0
@@ -114,8 +174,28 @@ jobs:
             sudo modprobe uinput || { sudo apt-get install -yq "linux-modules-extra-$(uname -r)" >/dev/null && sudo modprobe uinput; } || true
             [ ! -e /dev/uinput ] || { sudo chmod 666 /dev/uinput; dev+=(--device /dev/uinput -v /dev/input:/dev/input --device-cgroup-rule 'c 13:* rmw'); }
           fi
-          docker run --rm "${dev[@]}" --cap-add SYS_NICE --shm-size=1g --security-opt seccomp=unconfined --security-opt apparmor=unconfined -v "$PWD:/src:ro" archlinux:latest bash /src/.github/workflows/wayland-test.sh ${{ matrix.desktop }} 2>&1 | tee log
+          docker run --rm "${dev[@]}" --cap-add SYS_NICE --shm-size=1g --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+            -v "$PWD:/src:ro" -e JARVIS_FILE=/src/dist/jarvis-x86_64-linux.tar.gz archlinux:latest bash /src/.github/workflows/wayland-test.sh ${{ matrix.desktop }} 2>&1 | tee log
       - if: always()
+        run: bash .github/workflows/notes.sh ${{ job.status }} "Wayland ${{ matrix.desktop }}" 80 log
+
+  release:
+    # Новый номер в Cargo.toml — новый выпуск, если всё выше прошло
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [rust, hyprland, build, install, speech, desktop, wayland]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: jarvis-*
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          text=$(tr '\r' '\n' < log | grep -v '━\|^[a-z0-9-]*: [0-9]*%$' | grep . | tail -n 55 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
-          echo "::${{ job.status == 'success' && 'notice' || 'error' }} title=Wayland ${{ matrix.desktop }}::$text"
+          tag=v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if gh release view "$tag" >/dev/null 2>&1; then echo "$tag уже выпущен"; exit 0; fi
+          gh release create "$tag" dist/*.tar.gz --target "$GITHUB_SHA" --title "Jarvis ${tag#v}" --generate-notes

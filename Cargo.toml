@@ -1,0 +1,38 @@
+[package]
+name = "jarvis-linux"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Голосовой ассистент для Linux: управление компьютером, ИИ, сценарии. Работает офлайн."
+license = "MIT"
+repository = "https://github.com/Elmortal/Jarvis-linux"
+
+[lib]
+name = "jarvis"
+
+[[bin]]
+name = "jarvis"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.22"
+bzip2 = "0.6"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+httparse = "1"
+indexmap = { version = "2", features = ["serde"] }
+libc = "0.2"
+miniz_oxide = "0.8"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha1 = "0.10"
+sha2 = "0.10"
+tar = { version = "0.4", default-features = false }
+toml = { version = "0.9", default-features = false, features = ["parse", "preserve_order", "serde", "std"] }
+x11rb = { version = "0.13", features = ["record", "xfixes", "xkb", "xtest"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
