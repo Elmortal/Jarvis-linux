@@ -42,7 +42,7 @@ function nav() {
     ...GROUPS.map(([name, pages]) => h("div", { class: "group" }, name && h("h3", {}, name),
       pages.filter(([id]) => shown(id)).map(([id, label, i]) => h("a", { href: `#${id}`, "aria-current": here === id ? "page" : null }, icon(i), label)))),
     h("button", {
-      class: "mic", type: "button", "data-state": on ? S.voice.state : "off", disabled: S.demo,
+      class: "mic", type: "button", title: sub, "data-state": on ? S.voice.state : "off", disabled: S.demo,
       onclick: () => save({ voice: { enabled: !S.settings.voice.enabled } }),
     }, h("span", { class: "badge" }, icon(on ? "mic" : "mic-off")), h("span", {}, h("b", {}, title), h("span", { class: "small dim" }, sub))),
   );

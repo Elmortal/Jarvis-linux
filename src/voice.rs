@@ -401,7 +401,11 @@ impl Voice {
         let mut detail = String::new();
         let _ = errors.read_to_string(&mut detail);
         if !got && !self.stop.is_set() && !self.reload.load(Relaxed) {
-            let why = detail.trim().lines().next_back().map_or(". Проверьте, что он подключён".into(), |line| format!(": {line}"));
+            let why = match detail.trim().lines().next_back() {
+                None => ". Проверьте, что он подключён".into(),
+                Some(line) if line.contains("Connection refused") || line.contains("Host is down") => ": не запущена звуковая служба (PipeWire или PulseAudio)".into(),
+                Some(line) => format!(": {line}"),
+            };
             return fail(format!("Микрофон не отдаёт звук{why}"));
         }
         Ok(())
