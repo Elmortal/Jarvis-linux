@@ -197,7 +197,8 @@ impl Home {
         self.call(&format!("services/{service}"), Some(data)).map(drop)
     }
 
-    pub fn turn(&self, name: &str, on: bool) -> Res<()> {
+    /// Включает или выключает и говорит, что сделано.
+    pub fn turn(&self, name: &str, on: bool) -> Res<String> {
         let device = self.find(name)?;
         let service = match (device.kind(), on) {
             ("cover", true) => "cover/open_cover",
@@ -211,11 +212,22 @@ impl Home {
             (_, true) => "homeassistant/turn_on",
             (_, false) => "homeassistant/turn_off",
         };
-        self.service(&device, service, json!({}))
+        self.service(&device, service, json!({}))?;
+        let title = &device.title;
+        Ok(match (device.kind(), on) {
+            ("scene" | "script", _) => format!("Сцена «{title}»"),
+            ("cover", true) => format!("{title}: открываю"),
+            ("cover", false) => format!("{title}: закрываю"),
+            ("lock", _) => format!("{title}: запираю"),
+            ("vacuum", true) => format!("{title}: начинаю уборку"),
+            ("vacuum", false) => format!("{title}: возвращаю на базу"),
+            (_, true) => format!("{title}: включаю"),
+            (_, false) => format!("{title}: выключаю"),
+        })
     }
 
     /// Яркость, температура, положение шторы или громкость — смотря что это за устройство.
-    pub fn set(&self, name: &str, value: i64) -> Res<()> {
+    pub fn set(&self, name: &str, value: i64) -> Res<String> {
         let device = self.find(name)?;
         let percent = value.clamp(0, 100);
         match device.kind() {
@@ -226,7 +238,8 @@ impl Home {
             "humidifier" => self.service(&device, "humidifier/set_humidity", json!({"humidity": percent})),
             "media_player" => self.service(&device, "media_player/volume_set", json!({"volume_level": percent as f64 / 100.0})),
             _ => fail(format!("У «{}» нечего настраивать числом", device.title)),
-        }
+        }?;
+        Ok(if device.kind() == "climate" { format!("{}: {value} °C", device.title) } else { format!("{}: {percent}%", device.title) })
     }
 
     pub fn state(&self, name: &str) -> Res<String> {

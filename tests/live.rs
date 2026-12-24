@@ -324,7 +324,7 @@ fn smart_home() {
     assert!(soon(|| w.a.home.names().len() > 5));
     take_demo_log();
     w.say("включи настольную лампу");
-    w.say("закрой шторы и свет в гостиной на 40");
+    assert_eq!(w.say("закрой шторы и свет в гостиной на 40"), "Шторы: закрываю Свет в гостиной: 40%");
     let did = take_demo_log();
     assert!(did.len() == 3 && did[0].contains("light.lamp") && did[1].contains("cover.curtain") && did[2].contains("40"), "{did:?}");
     assert!(w.say("какая температура в спальне").contains("21,5"));

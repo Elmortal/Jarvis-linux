@@ -626,11 +626,11 @@ pub fn run(cx: &Cx, name: &str, arg: &str) -> Res<Option<String>> {
         }
 
         // --- умный дом
-        "home.on" => done(a.home.turn(arg, true)),
-        "home.off" => done(a.home.turn(arg, false)),
+        "home.on" => a.home.turn(arg, true).map(Some),
+        "home.off" => a.home.turn(arg, false).map(Some),
         "home.set" => {
             let (device, value) = halves(arg);
-            done(a.home.set(device, int(value)?))
+            a.home.set(device, int(value)?).map(Some)
         }
         "home.state" => a.home.state(arg).map(Some),
         "webhook" => {

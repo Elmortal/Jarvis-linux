@@ -714,8 +714,8 @@ impl Server {
             ("POST", ["home", id]) => {
                 let data = request.json()?;
                 match data["value"].as_i64() {
-                    Some(value) => a.home.set(id, value)?,
-                    None => a.home.turn(id, data["on"] == true)?,
+                    Some(value) => drop(a.home.set(id, value)?),
+                    None => drop(a.home.turn(id, data["on"] == true)?),
                 }
                 ok()
             }
