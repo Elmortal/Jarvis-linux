@@ -76,6 +76,12 @@ crate::functions! {
         SSL_get_error: fn(*const c_void, c_int) -> c_int,
         SSL_get_verify_result: fn(*const c_void) -> c_long,
         X509_verify_cert_error_string: fn(c_long) -> *const c_char,
+        SSL_CTX_get_cert_store: fn(*const c_void) -> *mut c_void,
+        BIO_new_mem_buf: fn(*const c_void, c_int) -> *mut c_void,
+        BIO_free: fn(*mut c_void) -> c_int,
+        PEM_read_bio_X509: fn(*mut c_void, *mut *mut c_void, *const c_void, *mut c_void) -> *mut c_void,
+        X509_STORE_add_cert: fn(*mut c_void, *mut c_void) -> c_int,
+        X509_free: fn(*mut c_void),
     }
 }
 
@@ -88,7 +94,18 @@ struct Context {
 unsafe impl Send for Context {}
 unsafe impl Sync for Context {}
 
-static CONTEXT: LazyLock<Result<Context, String>> = LazyLock::new(|| {
+static CONTEXT: LazyLock<Result<Context, String>> = LazyLock::new(|| context(&[]));
+
+/// Серверы GigaChat подписаны корневым сертификатом Минцифры, а в Linux его обычно нет.
+/// Доверяем ему только на этих двух серверах: ни один другой сайт с таким сертификатом не откроется.
+/// Файл с https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt (страница gosuslugi.ru/crt), SHA-256:
+/// D26D2D0231B7C39F92CC738512BA54103519E4405D68B5BD703E9788CA8ECF31, действует до 27.02.2032.
+const SBER_ROOT: &[u8] = include_bytes!("../certs/russian_trusted_root_ca.pem");
+const SBER_HOSTS: [&str; 2] = ["api.giga.chat", "ngw.devices.sberbank.ru"];
+static SBER: LazyLock<Result<Context, String>> = LazyLock::new(|| context(SBER_ROOT));
+
+/// Настройка OpenSSL: сертификаты системы и, если дан, ещё один корневой в формате PEM.
+fn context(root: &[u8]) -> Result<Context, String> {
     let lib = Library::open(&["libssl.so.3", "libssl.so.4", "libssl.so.1.1", "libssl.so"])
         .map_err(|_| "нет библиотеки OpenSSL, без неё сайты по https недоступны".to_string())?;
     // SAFETY: сигнатуры взяты из openssl/ssl.h и openssl/x509_vfy.h, они одинаковы в версиях 1.1, 3 и 4
@@ -99,9 +116,19 @@ static CONTEXT: LazyLock<Result<Context, String>> = LazyLock::new(|| {
             return Err("OpenSSL не настроился".into());
         }
         (ssl.SSL_CTX_set_verify)(ctx, 1, std::ptr::null()); // без верного сертификата соединения не будет
+        if !root.is_empty() {
+            let file = (ssl.BIO_new_mem_buf)(root.as_ptr().cast(), root.len() as c_int);
+            let cert = (ssl.PEM_read_bio_X509)(file, std::ptr::null_mut(), std::ptr::null(), std::ptr::null_mut());
+            (ssl.BIO_free)(file);
+            let added = !cert.is_null() && (ssl.X509_STORE_add_cert)((ssl.SSL_CTX_get_cert_store)(ctx), cert) == 1;
+            (ssl.X509_free)(cert); // хранилище держит свою ссылку
+            if !added {
+                return Err("OpenSSL не принял корневой сертификат".into());
+            }
+        }
         Ok(Context { ssl, ctx })
     }
-});
+}
 
 struct Tls {
     context: &'static Context,
@@ -125,7 +152,8 @@ const CLOSED: c_int = 6;
 
 impl Tls {
     fn start(tcp: TcpStream, host: &str, line: &Line) -> Try<Tls> {
-        let context = CONTEXT.as_ref().map_err(|e| Problem::Other(e.clone()))?;
+        let context = if SBER_HOSTS.contains(&host) { &SBER } else { &CONTEXT };
+        let context = context.as_ref().map_err(|e| Problem::Other(e.clone()))?;
         let name = CString::new(host).map_err(|e| Problem::Other(e.to_string()))?;
         let ssl = &context.ssl;
         // SAFETY: все указатели живы: имя — до конца блока, сокет и SSL принадлежат этому же объекту
@@ -467,6 +495,14 @@ impl Request {
         it
     }
 
+    /// Обычная форма: `body` вида `a=1&b=2`.
+    pub fn form(url: &str, body: &str) -> Request {
+        let mut it = Request::get(url).header("Content-Type", "application/x-www-form-urlencoded");
+        it.method = "POST";
+        it.body = body.into();
+        it
+    }
+
     pub fn header(mut self, name: &str, value: &str) -> Request {
         self.headers.push((name.into(), value.into()));
         self
@@ -656,6 +692,14 @@ mod tests {
             asked
         });
         (port, handle)
+    }
+
+    #[test]
+    fn extra_root_is_readable() {
+        assert_eq!(SBER.as_ref().err(), None);
+        assert!(context(b"not a certificate").is_err());
+        // Общие настройки после этого работают как раньше
+        assert_eq!(tls_ready(), Ok(()));
     }
 
     #[test]

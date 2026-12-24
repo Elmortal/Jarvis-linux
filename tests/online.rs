@@ -4,6 +4,7 @@
 
 use jarvis::ai::{Access, PROVIDERS};
 use jarvis::info;
+use jarvis::net::{Problem, Request};
 
 #[test]
 #[ignore = "нужен интернет"]
@@ -19,6 +20,24 @@ fn wrong_keys_are_refused_clearly() {
         }
     }
     assert!(unclear.is_empty(), "{unclear:?}");
+}
+
+/// Сертификат Минцифры действует для GigaChat и ни для кого больше.
+#[test]
+#[ignore = "нужен интернет"]
+fn gigachat_is_trusted_and_others_are_not() {
+    let ask = |url: &str| Request::get(url).header("Authorization", "Bearer x").send().map(|r| r.status);
+    let refused = |answer: &Result<u16, Problem>| matches!(answer, Err(Problem::Other(why)) if why.contains("сертификат"));
+    for (url, trusted) in [
+        ("https://api.giga.chat/v1/models", true),
+        ("https://ngw.devices.sberbank.ru:9443/api/v2/oauth", true),
+        ("https://gigachat.devices.sberbank.ru/api/v1/models", false),
+    ] {
+        let answer = ask(url);
+        println!("{url}: {answer:?}");
+        // Из сети, где идёт проверка, серверы могут быть недоступны: это не ошибка программы
+        assert!(if trusted { !refused(&answer) } else { answer.is_err() }, "{url}: {answer:?}");
+    }
 }
 
 #[test]

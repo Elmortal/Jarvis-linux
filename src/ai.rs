@@ -1,8 +1,12 @@
 //! Ответы ИИ. Все сервисы понимают один и тот же формат OpenAI, поэтому клиент один.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use regex::Regex;
 use serde_json::{Value as Json, json};
 
@@ -25,10 +29,14 @@ pub struct Provider {
     /// Модели, которые подойдут большинству, по порядку: берём первую, которая есть в списке сервиса.
     pub prefer: &'static [&'static str],
     pub note: &'static str,
+    /// Где проверить ключ, если список моделей сервис отдаёт с любым ключом.
+    check: &'static str,
+    /// Где обменять ключ на временный токен. Пусто — сервис принимает сам ключ.
+    login: &'static str,
 }
 
 const fn service(id: &'static str, title: &'static str, url: &'static str, site: &'static str) -> Provider {
-    Provider { id, title, url, key: true, site, prefix: "", prefer: &[], note: "" }
+    Provider { id, title, url, key: true, site, prefix: "", prefer: &[], note: "", check: "", login: "" }
 }
 
 pub const PROVIDERS: &[Provider] = &[
@@ -52,8 +60,22 @@ pub const PROVIDERS: &[Provider] = &[
     Provider {
         prefix: "sk-or-",
         prefer: &["openrouter/auto", "openrouter/free"],
+        check: "/key",
         note: "Сотни моделей с одним ключом, часть бесплатно",
         ..service("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "https://openrouter.ai/settings/keys")
+    },
+    Provider {
+        prefer: &["GigaChat-2-Pro", "GigaChat-*-Pro", "GigaChat-Pro", "GigaChat-2", "GigaChat*"],
+        note: "Модели Сбера, физлицам бесплатный лимит на год. Нужен Authorization Key: проект GigaChat API → Настройки API",
+        login: "https://ngw.devices.sberbank.ru:9443/api/v2/oauth",
+        ..service("gigachat", "GigaChat", "https://api.giga.chat/v1", "https://developers.sber.ru/studio/workspaces/my-space/get/gigachat-api")
+    },
+    Provider {
+        prefix: "sk-xt-",
+        prefer: &["qwen/qwen*-plus:free", "qwen/*:free", "*:free"],
+        note: "Больше сотни моделей с одним ключом, часть бесплатно",
+        check: "/usage",
+        ..service("xkiro", "xKiro", "https://api.xkiro.com/v1", "https://xkiro.com/dashboard/api/keys")
     },
     Provider {
         prefer: &["mistral-small-latest", "mistral-*-latest"],
@@ -90,8 +112,13 @@ pub fn provider(id: &str) -> Option<&'static Provider> {
     PROVIDERS.iter().find(|p| p.id == id)
 }
 
-/// Чей это ключ, если это видно по его началу.
+/// Чей это ключ, если это видно по нему самому.
 pub fn guess(key: &str) -> Option<&'static Provider> {
+    // У GigaChat это два UUID через двоеточие в base64
+    static GIGACHAT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}:").unwrap());
+    if BASE64.decode(key.trim()).is_ok_and(|raw| GIGACHAT.is_match(&String::from_utf8_lossy(&raw))) {
+        return provider("gigachat");
+    }
     let fits = PROVIDERS.iter().filter(|p| !p.prefix.is_empty() && key.trim().starts_with(p.prefix));
     fits.max_by_key(|p| p.prefix.len())
 }
@@ -108,12 +135,17 @@ static COMMAND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\[(.+?)\]\]").
 /// Сколько прошлых реплик помнит разговор.
 const HISTORY: usize = 12;
 
+/// Временные токены по ключам. Живут полчаса, обновляем чуть раньше.
+static TOKENS: LazyLock<Mutex<HashMap<String, (String, Instant)>>> = LazyLock::new(Mutex::default);
+const TOKEN_LIFE: Duration = Duration::from_secs(25 * 60);
+
 /// Подключение к сервису: чем и куда.
 #[derive(Clone)]
 pub struct Access {
     provider: &'static Provider,
     url: String,
     key: String,
+    login: String,
 }
 
 impl Access {
@@ -129,25 +161,64 @@ impl Access {
         if url.is_empty() {
             return fail("Укажите адрес сервера ИИ в разделе «Подключения»");
         }
-        Ok(Access { provider, url: url.into(), key: key.trim().into() })
+        Ok(Access { provider, url: url.into(), key: key.trim().into(), login: provider.login.into() })
+    }
+
+    /// То, чем подписывать запросы: сам ключ или токен, полученный за него.
+    fn pass(&self, fresh: bool, stop: &Arc<AtomicBool>) -> Res<String> {
+        if self.login.is_empty() {
+            return Ok(self.key.clone());
+        }
+        if !fresh && let Some((token, since)) = TOKENS.lock().unwrap().get(&self.key) && since.elapsed() < TOKEN_LIFE {
+            return Ok(token.clone());
+        }
+        // Ключ выдан физлицу, компании с пакетом или компании с оплатой по расходу: по нему самому этого не видно
+        for scope in ["PERS", "B2B", "CORP"] {
+            let id = std::fs::read_to_string("/proc/sys/kernel/random/uuid").map_err(|e| Fail(format!("Не удалось создать номер запроса: {e}")))?;
+            let mut request = Request::form(&self.login, &format!("scope=GIGACHAT_API_{scope}"))
+                .header("Authorization", &format!("Basic {}", self.key))
+                .header("RqUID", id.trim())
+                .header("Accept", "application/json");
+            request.stop = stop.clone();
+            let mut reply = request.send().map_err(|e| self.explain(e))?;
+            let answer = reply.json().ok();
+            if let Some(token) = answer.as_ref().and_then(|a| a["access_token"].as_str()) {
+                TOKENS.lock().unwrap().insert(self.key.clone(), (token.into(), Instant::now()));
+                return Ok(token.into());
+            }
+            let detail = answer.as_ref().map(message).unwrap_or_default();
+            match reply.status {
+                400 | 401 if detail.contains("scope") => {}
+                400 | 401 => break,
+                status => return fail(refusal(status, &detail)),
+            }
+        }
+        fail("Ключ не подошёл. Нужен Authorization Key из проекта GigaChat API, скопированный целиком")
     }
 
     fn send(&self, path: &str, body: Option<&Json>, idle: u64, stop: &Arc<AtomicBool>) -> Res<Response> {
-        let url = format!("{}{path}", self.url);
-        let mut request = body.map_or_else(|| Request::get(&url), |b| Request::post(&url, b)).idle(idle);
-        request.stop = stop.clone();
-        if !self.key.is_empty() {
-            request = request.header("Authorization", &format!("Bearer {}", self.key));
-            if self.provider.id == "anthropic" {
-                request = request.header("x-api-key", &self.key).header("anthropic-version", "2023-06-01");
-            }
+        let mut reply = self.once(path, body, idle, stop, false)?;
+        if reply.status == 401 && !self.login.is_empty() {
+            reply = self.once(path, body, idle, stop, true)?; // токен могли отозвать раньше срока
         }
-        let mut reply = request.send().map_err(|e| self.explain(e))?;
         if reply.ok() {
             return Ok(reply);
         }
         let detail = reply.json().map(|d| message(&d)).unwrap_or_default();
         Err(Fail(refusal(reply.status, &detail)))
+    }
+
+    fn once(&self, path: &str, body: Option<&Json>, idle: u64, stop: &Arc<AtomicBool>, fresh: bool) -> Res<Response> {
+        let url = format!("{}{path}", self.url);
+        let mut request = body.map_or_else(|| Request::get(&url), |b| Request::post(&url, b)).idle(idle);
+        request.stop = stop.clone();
+        if !self.key.is_empty() {
+            request = request.header("Authorization", &format!("Bearer {}", self.pass(fresh, stop)?));
+            if self.provider.id == "anthropic" {
+                request = request.header("x-api-key", &self.key).header("anthropic-version", "2023-06-01");
+            }
+        }
+        request.send().map_err(|e| self.explain(e))
     }
 
     fn explain(&self, problem: Problem) -> Fail {
@@ -161,9 +232,9 @@ impl Access {
 
     pub fn models(&self) -> Res<Vec<String>> {
         static OTHER: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"(?i)embed|whisper|tts|image|moderation|dall|rerank|transcri|realtime|audio|guard|ocr|imagen|veo").unwrap());
-        if self.provider.id == "openrouter" {
-            self.send("/key", None, 10, &Arc::default())?; // список моделей он отдаёт с любым ключом
+            LazyLock::new(|| Regex::new(r"(?i)embed|whisper|tts|image|moderation|dall|rerank|transcri|realtime|audio|guard|ocr|imagen|veo|gigacheck").unwrap());
+        if !self.provider.check.is_empty() {
+            self.send(self.provider.check, None, 10, &Arc::default())?;
         }
         let data = self.send("/models", None, 10, &Arc::default())?.json().map_err(|e| self.explain(e))?;
         let names = data["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str());
@@ -450,6 +521,7 @@ fn refusal(status: u16, detail: &str) -> String {
         // Google отвечает на неверный ключ кодом 400
         400 if detail.contains("API key") => return "Ключ не подошёл. Проверьте, что он скопирован целиком".into(),
         402 => "На счёте сервиса ИИ закончились деньги".into(),
+        403 if detail.contains("plan") || detail.contains("paid") => "Эта модель не входит в ваш тариф. Выберите другую в разделе «Подключения»".into(),
         403 => "Сервис ИИ отказал в доступе. Возможно, он не работает в вашей стране".into(),
         404 => "Такой модели нет. Выберите другую в разделе «Подключения»".into(),
         429 => "Лимит запросов к ИИ исчерпан. Подождите или смените модель".into(),
@@ -541,8 +613,76 @@ mod tests {
         assert_eq!(pick("openai", &["babbage", "gpt-5", "gpt-5-mini"]).as_deref(), Some("gpt-5-mini"));
         assert_eq!(pick("openai", &["babbage"]), None);
         assert_eq!(pick("ollama", &["qwen3"]).as_deref(), Some("qwen3"));
+        let xkiro = ["cohere/command-r-08-2024", "openai/gpt-6-sol", "qwen/qwen3-coder-plus:free", "qwen/qwen3.6-plus:free", "qwen/qwen3.7-flash:free", "qwen/qwen3.7-plus:free", "qwen/qwen3.8-plus"];
+        assert_eq!(pick("xkiro", &xkiro).as_deref(), Some("qwen/qwen3.7-plus:free"));
+        assert_eq!(id(" sk-xt-abc "), Some("xkiro"));
+        let gigachat = BASE64.encode("0b5dd3ab-98a4-4b0c-9f0c-0d5e2d7f1a11:7c1d2f7e-1111-4222-8333-944455556666");
+        assert_eq!([id(&gigachat), id(&BASE64.encode("просто текст"))], [Some("gigachat"), None]);
         assert!(Access::new("groq", " ", "").is_err() && Access::new("custom", "", "").is_err());
         assert_eq!(Access::new("openai", "k", "http://evil").unwrap().url, "https://api.openai.com/v1");
+    }
+
+    /// Сервер, который отвечает по порядку заготовками «код, тело» и запоминает запросы.
+    fn script(answers: Vec<(u16, &'static str)>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let handle = std::thread::spawn(move || {
+            let answer = |(status, body): (u16, &str)| {
+                let (mut tcp, _) = listener.accept().unwrap();
+                let mut data = [0; 8192];
+                let n = tcp.read(&mut data).unwrap();
+                write!(tcp, "HTTP/1.1 {status} x\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+                String::from_utf8_lossy(&data[..n]).into_owned()
+            };
+            answers.into_iter().map(answer).collect()
+        });
+        (url, handle)
+    }
+
+    fn to(id: &str, key: &str, url: &str) -> Access {
+        let it = Access::new(id, key, "").unwrap();
+        let login = if it.login.is_empty() { String::new() } else { format!("{url}/oauth") };
+        Access { url: url.into(), login, ..it }
+    }
+
+    #[test]
+    fn gigachat_key_is_exchanged_for_a_token() {
+        let models = r#"{"data":[{"id":"Embeddings"},{"id":"GigaChat-2"},{"id":"GigaChat-2-Max"},{"id":"GigaChat-2-Pro"},{"id":"GigaCheckDetection"}]}"#;
+        let (url, asked) = script(vec![
+            (400, r#"{"code":7,"message":"scope from db not fully includes consumed scope"}"#),
+            (200, r#"{"access_token":"первый","expires_at":1}"#),
+            (401, r#"{"status":401,"message":"Token has expired"}"#),
+            (400, r#"{"code":7,"message":"scope from db not fully includes consumed scope"}"#),
+            (200, r#"{"access_token":"второй","expires_at":1}"#),
+            (200, models),
+            (200, "data: {\"choices\":[{\"delta\":{\"content\":\"Да\"}}]}\n\ndata: [DONE]\n\n"),
+        ]);
+        let access = to("gigachat", "ключ-компании", &url);
+        let names = access.models().unwrap();
+        assert_eq!(names, ["GigaChat-2", "GigaChat-2-Max", "GigaChat-2-Pro"]);
+        assert_eq!(access.suggest(&names).as_deref(), Some("GigaChat-2-Pro"));
+        access.send("/chat/completions", Some(&json!({"model": "GigaChat-2-Pro"})), 5, &Arc::default()).unwrap();
+        let asked = asked.join().unwrap();
+        assert!(asked[0].starts_with("POST /oauth") && asked[0].contains("Authorization: Basic ключ-компании") && asked[0].ends_with("scope=GIGACHAT_API_PERS"));
+        assert!(asked[1].ends_with("scope=GIGACHAT_API_B2B"));
+        let id = |text: &str| text.lines().find_map(|l| l.strip_prefix("RqUID: ").map(str::to_string)).unwrap();
+        assert!(id(&asked[0]).len() == 36 && id(&asked[0]) != id(&asked[1]));
+        assert!(asked[2].contains("Bearer первый") && asked[5].contains("Bearer второй"));
+        assert!(asked[6].contains("Bearer второй"), "токен берётся из памяти");
+        assert!(asked[2..].iter().filter(|a| !a.starts_with("POST /oauth")).all(|a| !a.contains("ключ-компании")));
+    }
+
+    #[test]
+    fn wrong_keys_of_new_services_are_explained() {
+        let (url, asked) = script(vec![(401, r#"{"code":6,"message":"credentials doesn't match db data"}"#)]);
+        assert!(to("gigachat", "чужой", &url).models().unwrap_err().0.starts_with("Ключ не подошёл. Нужен Authorization Key"));
+        asked.join().unwrap();
+        // Список моделей xKiro отдаёт кому угодно, поэтому до него дело дойти не должно
+        let (url, asked) = script(vec![(401, r#"{"error":{"message":"Invalid API key."}}"#)]);
+        assert!(to("xkiro", "sk-xt-1", &url).models().unwrap_err().0.starts_with("Ключ не подошёл"));
+        assert!(asked.join().unwrap()[0].starts_with("GET /usage"));
+        let paid = refusal(403, "This is a premium model. The Free plan only allows free models");
+        assert!(paid.contains("не входит в ваш тариф"), "{paid}");
     }
 
     #[test]
