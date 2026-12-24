@@ -4,7 +4,9 @@ import { $, S, adopt, api, away, btn, busy, h, icon, iconBtn, nothing, pageOf, p
 
 const service = (id) => S.providers.find((p) => p.id === id) || S.providers[0];
 const saved = (id) => S.settings.ai.keys[id] === true;
-const guess = (key) => S.providers.filter((p) => p.prefix && key.trim().startsWith(p.prefix)).sort((a, b) => b.prefix.length - a.prefix.length)[0];
+// Ключ GigaChat — два UUID через двоеточие в base64, у остальных сервисов своё начало
+const giga = (key) => { try { return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}:/i.test(atob(key.trim())); } catch { return false; } };
+const guess = (key) => giga(key) ? service("gigachat") : S.providers.filter((p) => p.prefix && key.trim().startsWith(p.prefix)).sort((a, b) => b.prefix.length - a.prefix.length)[0];
 
 /** Свой ключ или свой сервер. `done` вызывается после удачного подключения. */
 export function keyForm(done, start = "") {
