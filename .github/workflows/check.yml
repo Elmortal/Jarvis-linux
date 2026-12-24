@@ -120,6 +120,8 @@ jobs:
       - run: |
           set -o pipefail
           cargo test --release --locked --test speech -- --ignored --nocapture 2>&1 | tee log
+          # Чужие сервисы бывают недоступны, поэтому их сбой проверку не роняет
+          cargo test --release --locked --test online -- --ignored --nocapture --test-threads 1 2>&1 | tee -a log || true
       - if: always()
         run: bash .github/workflows/notes.sh ${{ job.status }} Распознавание 30 log
 

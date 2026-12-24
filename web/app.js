@@ -56,7 +56,14 @@ function route() {
   const main = h("div", { class: "view" });
   $("#main").scrollTop = 0;
   $("#main").replaceChildren(main);
-  Promise.resolve((PAGE[id] || talk)(main)).then((v) => { if (main.isConnected) view = v || {}; else v?.leave?.(); }).catch((e) => {
+  const show = (el) => el?.scrollIntoView({ block: "nearest", inline: "center" });
+  show($("#nav [aria-current]"));
+  Promise.resolve((PAGE[id] || talk)(main)).then((v) => {
+    if (!main.isConnected) return v?.leave?.();
+    view = v || {};
+    show(main.querySelector(".pick [aria-current]")); // на узком экране разделы — строка с прокруткой
+    $("#main").scrollTop = 0;
+  }).catch((e) => {
     main.replaceChildren(h("div", { class: "page" }, h("p", {}, e.message), h("p", { class: "row", style: "margin-top:14px" }, h("button", { class: "btn", type: "button", onclick: route }, "Повторить"))));
   });
 }

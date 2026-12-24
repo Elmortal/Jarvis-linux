@@ -162,6 +162,9 @@ impl Access {
     pub fn models(&self) -> Res<Vec<String>> {
         static OTHER: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"(?i)embed|whisper|tts|image|moderation|dall|rerank|transcri|realtime|audio|guard|ocr|imagen|veo").unwrap());
+        if self.provider.id == "openrouter" {
+            self.send("/key", None, 10, &Arc::default())?; // список моделей он отдаёт с любым ключом
+        }
         let data = self.send("/models", None, 10, &Arc::default())?.json().map_err(|e| self.explain(e))?;
         let names = data["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str());
         let mut names: Vec<String> =

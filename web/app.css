@@ -74,7 +74,7 @@ kbd { font: 500 11px/1 Onest, sans-serif; color: var(--dim); background: var(--r
 .section > p { margin-bottom: 12px; max-width: 68ch; }
 .card { background: var(--card); border-radius: 18px; padding: 20px 22px; }
 .card h3 { margin-bottom: 12px; }
-.list { background: var(--card); border-radius: 18px; overflow: hidden; }
+.list { container-type: inline-size; background: var(--card); border-radius: 18px; overflow: hidden; }
 .list > * { padding: 14px 20px; border-top: 1px solid var(--line); }
 .list > *:first-child { border-top: 0; }
 .item { display: flex; align-items: center; gap: 14px; }
@@ -136,6 +136,11 @@ input[type="radio"] { accent-color: var(--accent); width: 18px; height: 18px; ma
 .set > :last-child { justify-self: end; width: 100%; }
 .set > .sw:last-child { width: 44px; }
 .set > .btn:last-child, .set > .seg:last-child, .set > .swatches:last-child { width: auto; }
+.set:has(> .sw), .set:has(> .btn:last-child) { grid-template-columns: minmax(0, 1fr) auto; }
+@container (max-width: 600px) {
+  .set { grid-template-columns: minmax(0, 1fr); }
+  .set > :last-child { justify-self: start; }
+}
 .set.wide { grid-template-columns: 1fr; }
 .set.wide > :last-child { justify-self: stretch; }
 .hint { color: var(--dim); font-size: 13px; line-height: 1.45; max-width: 68ch; }
@@ -343,12 +348,10 @@ code { font: 13px/1.5 ui-monospace, "JetBrains Mono", monospace; background: var
   .dialog { padding: 0 14px 6px; }
   .ideas { grid-template-columns: 1fr; } .ideas button:nth-child(n+3) { display: none; }
   .favorites { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .favorites .chip { white-space: nowrap; }
-  .split, .set { grid-template-columns: minmax(0, 1fr); }
+  .split { grid-template-columns: minmax(0, 1fr); }
   .split { gap: 18px; }
   .pick { position: static; display: flex; overflow-x: auto; max-height: none; margin: 0 -16px; padding: 0 16px; scrollbar-width: none; }
   .pick button { flex: none; max-width: 230px; }
-  .set > :last-child { justify-self: start; }
-  .set:has(> .sw) { grid-template-columns: minmax(0, 1fr) auto; }
   .bind { grid-template-columns: minmax(0, 1fr) auto; }
   .bind > .key { grid-column: 1; }
   .bind > .icon { grid-column: 2; grid-row: 1; }

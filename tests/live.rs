@@ -121,6 +121,7 @@ fn unknown_program_is_named() {
         assert!(w.say(text).contains("«блендер»"), "{text}: {}", w.say(text));
     }
     assert!(!w.say("абракадабра").contains('«'));
+    assert!(w.say("почему трава зелёная").contains("«Подключения»"));
 }
 
 #[test]
